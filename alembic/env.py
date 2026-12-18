@@ -9,7 +9,7 @@ from app.modules.offer.models import Offer, OfferUsage
 from app.modules.orders.models import DailyOrderCounter, Order, OrderItem, OrderStatusHistory
 from app.modules.customer.models import Customer, CustomerAddress, CustomerPointLedger
 from app.modules.comments.models import Comment
-from app.modules.settings.models import AppSetting, WhatsAppOutbox
+from app.modules.settings.models import AppSetting
 from app.modules.auth.models import PasswordResetCode
 from app.modules.shifts.models import CashierShift
 
@@ -46,7 +46,7 @@ def run_migrations_online() -> None:
     with connectable.connect() as connection:
         context.configure(
             connection=connection,
-            target_metadata=target_metadata
+            target_metadata=target_metadata,
         )
         with context.begin_transaction():
             context.run_migrations()

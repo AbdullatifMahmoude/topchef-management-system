@@ -15,14 +15,10 @@ PUBLIC_PATHS = {
     "/openapi.json",
     "/favicon.ico",
     "/auth/login",
-    "/auth/forgot-password",
-    "/auth/reset-password",
-    "/whatsapp/webhook",
     "/pricing/preview",
     "/settings/menu-checkout",
     "/health",
     "/metrics",
-    "/ai-menu",
 }
 
 # Paths that allow prefix matching (like WebSockets)
@@ -30,9 +26,7 @@ PUBLIC_PREFIXES = {
     "/docs",
     "/redoc",
     "/openapi.json",
-    "/integrations/meta-agent/v1",
     "/orders/ws",
-    "/auth/password-reset-status",
     "/customer-auth",
 }
 

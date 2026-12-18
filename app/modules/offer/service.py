@@ -115,8 +115,20 @@ class OfferService:
         rules = offer.rules or {}
         dtype = offer.discount_type
         if dtype == DiscountType.COMBO:
-            if not rules.get("requirements") or Decimal(str(rules.get("combo_price", 0))) <= 0:
+            requirements = rules.get("requirements")
+            if not isinstance(requirements, list) or not requirements or Decimal(str(rules.get("combo_price", 0))) <= 0:
                 raise ValidationError("عرض الكومبو يحتاج أصنافًا وسعر كومبو صحيحًا")
+            seen_product_ids = set()
+            for requirement in requirements:
+                if not isinstance(requirement, dict):
+                    raise ValidationError("حدد صنفًا وكمية صحيحة لكل مكون في الكومبو")
+                product_id = str(requirement.get("product_id"))
+                quantity = str(requirement.get("quantity", 1))
+                if not product_id.isdecimal() or not quantity.isdecimal() or int(product_id) < 1 or int(quantity) < 1:
+                    raise ValidationError("حدد صنفًا وكمية صحيحة لكل مكون في الكومبو")
+                if int(product_id) in seen_product_ids:
+                    raise ValidationError("حدد كل صنف مرة واحدة واكتب الكمية المطلوبة")
+                seen_product_ids.add(int(product_id))
         elif dtype == DiscountType.BUY_X_GET_Y:
             if not rules.get("buy_product_ids") or not rules.get("get_product_ids"):
                 raise ValidationError("حدد أصناف الشراء وأصناف الهدية")

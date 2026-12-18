@@ -11,7 +11,7 @@
       href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;900&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="css/cashier.css?v=20261027-cash-filters" />
+    <link rel="stylesheet" href="css/cashier.css?v=20261218-admin-access" />
   </head>
   <body>
     <!-- ===== Navbar ===== -->
@@ -34,10 +34,10 @@
         </button>
         <button id="tab_all_orders" class="nav_tab" onclick="switchMainTab('all_orders')">كل الطلبات</button>
         <button id="tab_riders" class="nav_tab" onclick="switchMainTab('riders')">الدليفرية</button>
-        <button id="tab_expenses" class="nav_tab" onclick="switchMainTab('expenses')">المصروفات</button>
+        <button id="tab_expenses" class="nav_tab" data-cashier-only onclick="switchMainTab('expenses')">المصروفات</button>
       </div>
       <div class="nav_account">
-        <button type="button" class="shift_cash_btn" onclick="openShiftCashModal()">تسوية الشيفت</button>
+        <button type="button" class="shift_cash_btn" data-cashier-only onclick="openShiftCashModal()">تسوية الشيفت</button>
         <div class="cashier_identity">
           <span class="cashier_identity_label">الكاشير</span>
           <span id="cashier_username">...</span>
@@ -109,10 +109,10 @@
             <div class="order_setup_section_title"><span>طريقة الدفع</span><small>اختر وسيلة التحصيل</small></div>
             <div>
               <button type="button" class="payment_method_btn active" data-payment-method="cash">نقدي</button>
-              <button type="button" class="payment_method_btn" data-payment-method="instapay">InstaPay</button>
-              <button type="button" class="payment_method_btn" data-payment-method="wallet">محفظة</button>
+              <button type="button" class="payment_method_btn" data-payment-method="instapay" data-cashier-only>InstaPay</button>
+              <button type="button" class="payment_method_btn" data-payment-method="wallet" data-cashier-only>محفظة</button>
             </div>
-            <label id="cashReceivedAtCheckoutLabel" style="display:block;margin-top:12px">
+            <label id="cashReceivedAtCheckoutLabel" data-cashier-only style="display:block;margin-top:12px">
               <input id="cashReceivedAtCheckout" type="checkbox">
               استلمت النقد فعليًا من العميل الآن (للصالة والتيك أواي فقط)
             </label>
@@ -181,6 +181,7 @@
             <h1>الإجمالي</h1>
             <h2 id="total_price">0 ج.م</h2>
           </div>
+          <small id="cart_offer_discount" hidden></small>
           <section class="checkout_order_type" aria-label="نوع الطلب">
             <div class="checkout_order_type_title"><span>نوع الطلب</span><small>اختر طريقة الاستلام</small></div>
             <div id="order_type_btns" class="order_type_btns"></div>
@@ -428,21 +429,23 @@
         (function () {
           const token = localStorage.getItem("token");
           const role  = localStorage.getItem("role");
-          if (!token) { window.location.replace("../index.html"); return; }
-          if (role === "admin" || role === "delivery") {
-            window.location.replace("../dashboard.html"); return;
+          if (!token || !["admin", "cashier"].includes(role)) {
+            window.location.replace("../index.html"); return;
           }
+          document.body.dataset.cashierRole = role;
+          if (role === "admin") document.querySelector(".cashier_identity_label").textContent = "الإدارة";
           const el = document.getElementById("cashier_username");
           if (el) {
-              const localName = localStorage.getItem("full_name") || localStorage.getItem("username") || "كاشير";
+              const localName = localStorage.getItem("full_name") || localStorage.getItem("username") ||
+                (role === "admin" ? "الإدارة" : "كاشير");
               el.textContent = localName;
           }
         })();
       </script>
     <script src="../js/custom-select.js?v=20260820-global-select"></script>
     <script src="js/cashier-live.js?v=20260825-live-socket"></script>
-    <script src="js/cashier.js?v=20261218-optional-delivery"></script>
-    <script src="js/remittances.js?v=20261218-optional-delivery"></script>
-    <script src="js/delivery-desk.js?v=20261218-optional-delivery"></script>
+    <script src="js/cashier.js?v=20261218-admin-access"></script>
+    <script src="js/remittances.js?v=20261218-admin-access"></script>
+    <script src="js/delivery-desk.js?v=20261218-admin-access"></script>
   </body>
 </html>

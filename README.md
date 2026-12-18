@@ -22,6 +22,10 @@ Request tracing uses `LOGFIRE_TOKEN`. If a Logfire project is already connected 
 
 ## 🌐 Connected Ecosystem
 
+The customer menu is deployed from the sibling [menu project](../menu/README.md).
+The menu owns the customer pages. This system owns the catalog APIs
+(`/menu/categories` and `/menu/products`), orders, pricing, and customer accounts.
+
 The backend serves as the single source of truth for an expanding omnichannel restaurant infrastructure:
 
 ```
@@ -82,10 +86,6 @@ The backend serves as the single source of truth for an expanding omnichannel re
 * Independent local printing daemon communicating directly with network/USB thermal printers (ESC/POS).
 * Automatic print-on-acceptance for kitchen orders, customer receipt layouts with Arabic typography shaping, and digital bill verification.
 
-### 5. Meta / WhatsApp Business Integration
-* Webhook engine for inbound/outbound Meta Business Platform interactions.
-* Automated WhatsApp OTP challenges and customer verification.
-
 ---
 
 ## 🛠 Tech Stack
@@ -113,12 +113,10 @@ The backend serves as the single source of truth for an expanding omnichannel re
 │   │   ├── css/                  # Backoffice stylesheets
 │   │   └── js/                   # Dashboard, charts, live shift modules
 │   └── modules/                  # Domain-Driven Architecture modules
-│       ├── ai_menu/              # AI-assisted menu recommendations
 │       ├── auth/                 # JWT authentication & session token blacklisting
 │       ├── customer/             # Customer profiles, addresses & monthly loyalty
 │       ├── infrastructure/       # Global middleware, role guards, leader workers
 │       ├── menu/                 # Categories, products & availability rules
-│       ├── meta_agent/           # Meta/WhatsApp Business Agent integration
 │       ├── offer/                # Coupons, promotions & discount calculation
 │       ├── orders/               # Order domain, state machine & real-time events
 │       ├── pricing/              # Pricing domain & checkout controls

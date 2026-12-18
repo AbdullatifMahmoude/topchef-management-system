@@ -2230,3 +2230,5 @@ nav.cashier_nav {
 #delivery-desk-assignment button {
   margin: 6px 0 0 8px;
 }
+
+body[data-cashier-role="admin"] [data-cashier-only] { display: none !important; }

@@ -1,4 +1,5 @@
 (function () {
+  if (document.body.dataset.cashierRole !== "cashier") return;
   const el = id => document.getElementById(id);
   const queue = el("cashier-remittance-queue");
   const more = el("cashier-remittance-more");

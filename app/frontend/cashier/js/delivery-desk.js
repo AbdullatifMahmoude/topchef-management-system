@@ -1,4 +1,5 @@
 (() => {
+  if (document.body.dataset.cashierRole !== "cashier") return;
   const el = id => document.getElementById(`delivery-desk-${id}`);
   const queue = el('orders');
   const form = el('assignment');

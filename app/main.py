@@ -10,12 +10,11 @@ from app.core.config import settings
 from app.core.database import engine
 from app.core.events import order_events_manager
 from app.core.leader import global_leader_manager
-from app.core.logging import logger
 from app.core.logfire_setup import configure_logfire
+from app.core.logging import logger
 from app.core.observability import ObservabilityMiddleware, metrics
 from app.core.redis import redis_client
 from app.cors import add_cors_middleware
-from app.modules.ai_menu import register_ai_menu
 from app.modules.auth import register_auth
 from app.modules.comments import register_comments
 from app.modules.customer import register_customer
@@ -25,7 +24,6 @@ from app.modules.infrastructure.middlewares.error_handler import (
     register_error_handlers,
 )
 from app.modules.menu import register_menu
-from app.modules.meta_agent import register_meta_agent
 from app.modules.offer import register_offer
 from app.modules.orders import register_orders
 from app.modules.pricing import register_pricing
@@ -70,12 +68,6 @@ async def lifespan(app: FastAPI):
         logger.info("[WORKER] Starting Global Workers...")
         from app.modules.infrastructure.workers.sync_worker import init_global_workers
         init_global_workers()
-        if settings.WHATSAPP_OUTBOX_ENABLED and not settings.WHATSAPP_INTEGRATION_PAUSED:
-            from app.modules.settings.whatsapp_outbox import whatsapp_outbox_worker
-            global_leader_manager.on_leader_elected(whatsapp_outbox_worker.start)
-            global_leader_manager.on_leader_lost(whatsapp_outbox_worker.stop)
-        else:
-            logger.info("[WORKER] WhatsApp outbox worker disabled")
         await global_leader_manager.start()
         logger.info(f"[WORKER] Global Worker awaiting leadership [PID: {pid}]")
     
@@ -87,15 +79,10 @@ async def lifespan(app: FastAPI):
     # --- SHUTDOWN ---
     logger.info(f"[SHUTDOWN] Shutting down application [PID: {pid}]")
     if APP_ROLE in ("worker", "all"):
-        if settings.WHATSAPP_OUTBOX_ENABLED and not settings.WHATSAPP_INTEGRATION_PAUSED:
-            from app.modules.settings.whatsapp_outbox import whatsapp_outbox_worker
-            await whatsapp_outbox_worker.stop()
         await global_leader_manager.stop()
     if APP_ROLE in ("api", "all"):
         await order_events_manager.stop()
     await redis_client.disconnect()
-    from app.modules.settings.whatsapp import close_whatsapp_http_client
-    await close_whatsapp_http_client()
 
 
 
@@ -145,12 +132,7 @@ app.add_middleware(ObservabilityMiddleware)
 add_cors_middleware(app)
 
 register_auth(app)
-register_ai_menu(app)
 register_menu(app)
-if settings.META_AGENT_ENABLED:
-    register_meta_agent(app)
-else:
-    logger.info("Meta Business Agent integration disabled")
 register_user(app)
 register_offer(app)
 register_pricing(app)

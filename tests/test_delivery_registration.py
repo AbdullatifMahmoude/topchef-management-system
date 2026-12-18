@@ -142,12 +142,19 @@ async def test_account_provision_requires_service_credentials_and_is_idempotent(
                               json={**payload, "phone": "01000004004"})).status_code == 409
     assert (await client.post(f"{INTERNAL}/account", headers=BRIDGE,
                               json={**payload, "registration_id": "b" * 64})).status_code == 409
+    wrong_password = {**auth, "password": "incorrect"}
+    assert (await client.post("/auth/login?role=delivery", json=wrong_password)).status_code == 401
+    async with factory() as db:
+        user = (await db.scalars(select(User).where(User.role == UserRole.DELIVERY))).one()
+        assert user.delivery_availability == "offline"
+
     response = await client.post("/auth/login?role=delivery", json=auth)
     assert response.status_code == 200, response.text
     assert response.json()["role"] == "delivery"
     async with factory() as db:
         user = (await db.scalars(select(User).where(User.role == UserRole.DELIVERY))).one()
         assert user.id == provisioned.json()["user_id"] and user.delivery_registration_id == "a" * 64
+        assert user.delivery_availability == "online"
 
 
 @pytest.mark.asyncio

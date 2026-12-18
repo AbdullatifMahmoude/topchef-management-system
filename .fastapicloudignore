@@ -1,14 +1,36 @@
-# Local and development files are not needed by the FastAPI service.
+# Exclude local configuration and development artifacts from Cloud uploads.
 .env
+.env.*
+*.env.local
 .agents/
+/.dockerignore
+/AGENTS.md
+/README.md
 .mypy_cache/
 .pytest_cache/
 .ruff_cache/
 .coverage
 coverage-baseline.json
+logs/
+env/
+venv/
+.venv/
+__pycache__/
+*.py[cod]
 tests/
 tools/
 docs/
 print_agent/
 requirements-print-agent.txt
 build/
+
+# Unused images from earlier versions of the bundled frontend.
+/app/frontend/assets/wood-1759566.jpg
+/app/frontend/assets/Edit_light@2x.png
+/app/frontend/assets/Edit_light@3x.png
+/app/frontend/assets/Edit_light.svg
+/app/frontend/cashier/assets/Vector.png
+/app/frontend/cashier/assets/Vector.svg
+/app/frontend/cashier/assets/minus.svg
+/app/frontend/cashier/assets/Export.svg
+/app/frontend/cashier/assets/addorminussvg.svg

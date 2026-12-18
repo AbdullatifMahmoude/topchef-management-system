@@ -18,11 +18,6 @@ class Settings(BaseSettings):
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 720
     REDIS_URL: str | None = None
-    META_AGENT_API_KEY: str | None = None
-    META_AGENT_ENABLED: bool = False
-    WHATSAPP_OUTBOX_ENABLED: bool = False
-    WHATSAPP_VERIFICATION_ENABLED: bool = False
-    WHATSAPP_INTEGRATION_PAUSED: bool = True
     EMAIL_ENABLED: bool = False
     DELIVERY_SERVICE_URL: str | None = None
     DELIVERY_REGISTRATION_SECRET: SecretStr | None = None
@@ -36,7 +31,6 @@ class Settings(BaseSettings):
     EMAIL_FROM_ADDRESS: str | None = None
     EMAIL_FROM_NAME: str = "Top Chef"
     SUPPORT_EMAIL: str | None = None
-    REMOTE_API: str = "https://topchef-system.fastapicloud.dev"
     TERMINAL_ID: str = Field(default=os.getenv("TERMINAL_ID", "T1"))
     CORS_ORIGINS: str = "http://127.0.0.1:5500,http://localhost:5500,https://topchef-dashboard.vercel.app,https://topchefeg.com,https://www.topchefeg.com"
 

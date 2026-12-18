@@ -5,10 +5,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.core.config import settings
 from app.core.exceptions import ValidationError
 from app.core.logging import logger
-from app.core.secrets import decrypt_secret, encrypt_secret
 from app.modules.menu.models import Product
 from app.modules.settings import schemas
 from app.modules.settings.repository import SettingsRepository
@@ -18,25 +16,6 @@ DEFAULT_WALLET_NUMBER = "01212758001"
 
 
 class SettingsService:
-    WHATSAPP_API_KEY = "whatsapp_api_key"
-    WHATSAPP_PHONE_NUMBER_ID = "whatsapp_phone_number_id"
-    WHATSAPP_FIRST_ORDER_TEMPLATE_NAME = "whatsapp_first_order_template_name"
-    WHATSAPP_TEMPLATE_NAME = "whatsapp_template_name"
-    WHATSAPP_ORDER_DETAILS_TEMPLATE_NAME = "whatsapp_order_details_template_name"
-    WHATSAPP_ORDER_STATUS_TEMPLATE_NAME = "whatsapp_order_status_template_name"
-    WHATSAPP_LANGUAGE_CODE = "whatsapp_language_code"
-    WHATSAPP_GRAPH_API_VERSION = "whatsapp_graph_api_version"
-    WHATSAPP_ENABLED = "whatsapp_enabled"
-    WHATSAPP_BULK_TEMPLATE_NAME = "whatsapp_bulk_template_name"
-    WHATSAPP_PASSWORD_RESET_TEMPLATE_NAME = "whatsapp_password_reset_template_name"
-    WHATSAPP_RESET_EXPIRY_MINUTES = "whatsapp_reset_expiry_minutes"
-    WHATSAPP_BULK_SEND_LIMIT = "whatsapp_bulk_send_limit"
-    WHATSAPP_BULK_MESSAGE = "whatsapp_bulk_message"
-    WHATSAPP_BUSINESS_PHONE = "whatsapp_business_phone"
-    WHATSAPP_CUSTOMER_SERVICE_PHONE = "whatsapp_customer_service_phone"
-    WHATSAPP_MENU_URL = "whatsapp_menu_url"
-    WHATSAPP_WEBHOOK_VERIFY_TOKEN = "whatsapp_webhook_verify_token"
-    WHATSAPP_APP_SECRET = "whatsapp_app_secret"
     INSTAPAY_ENABLED = "instapay_enabled"
     INSTAPAY_ACCOUNT = "instapay_account"
     WALLET_ENABLED = "wallet_enabled"
@@ -208,11 +187,9 @@ class SettingsService:
                 enabled, reason, message = False, "busy", "عندنا ضغط طلبات دلوقتي. جرّب تطلب كمان ربع ساعة."
             else:
                 enabled, reason, message = True, "open", "الطلبات متاحة"
-        whatsapp = await self.get_whatsapp_settings()
         result = schemas.MenuCheckoutSettings(
             **payment.model_dump(), ordering_enabled=enabled,
             ordering_reason=reason, ordering_message=message,
-            whatsapp_business_phone=whatsapp.business_phone_number,
         )
         if self.redis:
             try:
@@ -220,115 +197,3 @@ class SettingsService:
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Menu-checkout cache write failed: %s", exc)
         return result
-
-    async def get_whatsapp_settings(self) -> schemas.WhatsAppSettingsResponse:
-        keys = (
-            self.WHATSAPP_API_KEY, self.WHATSAPP_PHONE_NUMBER_ID,
-            self.WHATSAPP_FIRST_ORDER_TEMPLATE_NAME,
-            self.WHATSAPP_TEMPLATE_NAME, self.WHATSAPP_ORDER_DETAILS_TEMPLATE_NAME,
-            self.WHATSAPP_ORDER_STATUS_TEMPLATE_NAME, self.WHATSAPP_LANGUAGE_CODE,
-            self.WHATSAPP_GRAPH_API_VERSION, self.WHATSAPP_ENABLED,
-            self.WHATSAPP_BULK_TEMPLATE_NAME, self.WHATSAPP_PASSWORD_RESET_TEMPLATE_NAME,
-            self.WHATSAPP_RESET_EXPIRY_MINUTES, self.WHATSAPP_BULK_SEND_LIMIT,
-            self.WHATSAPP_BULK_MESSAGE,
-            self.WHATSAPP_BUSINESS_PHONE, self.WHATSAPP_WEBHOOK_VERIFY_TOKEN,
-            self.WHATSAPP_APP_SECRET, self.WHATSAPP_CUSTOMER_SERVICE_PHONE,
-            self.WHATSAPP_MENU_URL,
-        )
-        values = await self.repo.get_settings(keys)
-        text = lambda key, default="": (
-            values[key].value_text if values.get(key) and values[key].value_text is not None else default
-        )
-        return schemas.WhatsAppSettingsResponse(
-            api_key_configured=bool(decrypt_secret(text(self.WHATSAPP_API_KEY))),
-            phone_number_id=text(self.WHATSAPP_PHONE_NUMBER_ID),
-            first_order_template_name=text(
-                self.WHATSAPP_FIRST_ORDER_TEMPLATE_NAME, "topchef_first_order_details"
-            ),
-            order_details_template_name=text(
-                self.WHATSAPP_ORDER_DETAILS_TEMPLATE_NAME,
-                text(self.WHATSAPP_TEMPLATE_NAME, "topchef_order_details"),
-            ),
-            order_status_template_name=text(
-                self.WHATSAPP_ORDER_STATUS_TEMPLATE_NAME, "topchef_order_status"
-            ),
-            language_code=text(self.WHATSAPP_LANGUAGE_CODE, "ar"),
-            graph_api_version=text(self.WHATSAPP_GRAPH_API_VERSION, "v23.0"),
-            enabled=not settings.WHATSAPP_INTEGRATION_PAUSED and text(self.WHATSAPP_ENABLED, "true").lower() == "true",
-            bulk_template_name=text(self.WHATSAPP_BULK_TEMPLATE_NAME, "topchef_bulk_message"),
-            password_reset_template_name=text(self.WHATSAPP_PASSWORD_RESET_TEMPLATE_NAME, "topchef_password_reset"),
-            reset_code_expiry_minutes=int(text(self.WHATSAPP_RESET_EXPIRY_MINUTES, "10")),
-            bulk_send_limit=int(text(self.WHATSAPP_BULK_SEND_LIMIT, "500")),
-            bulk_message=text(self.WHATSAPP_BULK_MESSAGE),
-            business_phone_number=text(self.WHATSAPP_BUSINESS_PHONE, "201129820007"),
-            customer_service_phone=text(self.WHATSAPP_CUSTOMER_SERVICE_PHONE),
-            menu_url=text(self.WHATSAPP_MENU_URL, "https://topchefeg.com/"),
-            webhook_verify_token_configured=bool(decrypt_secret(text(self.WHATSAPP_WEBHOOK_VERIFY_TOKEN))),
-            app_secret_configured=bool(decrypt_secret(text(self.WHATSAPP_APP_SECRET))),
-        )
-
-    async def update_whatsapp_settings(
-        self, data: schemas.WhatsAppSettingsUpdate
-    ) -> schemas.WhatsAppSettingsResponse:
-        async with self._transaction_scope():
-            # A blank key means "keep the currently saved key" so it is never
-            # necessary to send the secret back to the browser.
-            if data.api_key is not None and data.api_key.strip():
-                await self.repo.create_or_update_text_setting(
-                    self.WHATSAPP_API_KEY,
-                    encrypt_secret(data.api_key.strip()),
-                    "WhatsApp provider API key",
-                )
-            for secret_value, key, description in (
-                (data.webhook_verify_token, self.WHATSAPP_WEBHOOK_VERIFY_TOKEN, "Meta webhook verification token"),
-                (data.app_secret, self.WHATSAPP_APP_SECRET, "Meta app secret"),
-            ):
-                if secret_value is not None and secret_value.strip():
-                    await self.repo.create_or_update_text_setting(
-                        key, encrypt_secret(secret_value.strip()), description,
-                    )
-            text_settings = {
-                self.WHATSAPP_PHONE_NUMBER_ID: (data.phone_number_id.strip(), "Meta WhatsApp phone number ID"),
-                self.WHATSAPP_FIRST_ORDER_TEMPLATE_NAME: (
-                    data.first_order_template_name.strip(), "Approved first-order WhatsApp utility template"
-                ),
-                self.WHATSAPP_ORDER_DETAILS_TEMPLATE_NAME: (
-                    data.order_details_template_name.strip(), "Approved WhatsApp order details utility template"
-                ),
-                self.WHATSAPP_ORDER_STATUS_TEMPLATE_NAME: (
-                    data.order_status_template_name.strip(), "Approved WhatsApp order status utility template"
-                ),
-                self.WHATSAPP_LANGUAGE_CODE: (data.language_code.strip(), "WhatsApp template language"),
-                self.WHATSAPP_GRAPH_API_VERSION: (data.graph_api_version.strip(), "Meta Graph API version"),
-                self.WHATSAPP_ENABLED: (str(data.enabled).lower(), "Enable automatic WhatsApp notifications"),
-                self.WHATSAPP_BULK_TEMPLATE_NAME: (data.bulk_template_name.strip(), "Approved bulk message template"),
-                self.WHATSAPP_PASSWORD_RESET_TEMPLATE_NAME: (data.password_reset_template_name.strip(), "Approved password reset template"),
-                self.WHATSAPP_RESET_EXPIRY_MINUTES: (str(data.reset_code_expiry_minutes), "Password reset code lifetime"),
-                self.WHATSAPP_BULK_SEND_LIMIT: (str(data.bulk_send_limit), "Maximum bulk recipients per send"),
-                self.WHATSAPP_BUSINESS_PHONE: (data.business_phone_number.strip(), "Public WhatsApp business number"),
-                self.WHATSAPP_CUSTOMER_SERVICE_PHONE: (data.customer_service_phone.strip(), "Human customer service WhatsApp number"),
-                self.WHATSAPP_MENU_URL: (data.menu_url.strip(), "Public ordering menu URL"),
-            }
-            for key, (value, description) in text_settings.items():
-                await self.repo.create_or_update_text_setting(key, value, description)
-            await self.repo.create_or_update_text_setting(
-                self.WHATSAPP_BULK_MESSAGE,
-                data.bulk_message.strip(),
-                "Default WhatsApp bulk message",
-            )
-            await self.db.flush()
-
-        logger.info("WhatsApp settings updated")
-        return await self.get_whatsapp_settings()
-
-    async def get_whatsapp_access_token(self) -> str:
-        row = await self.repo.get_setting(self.WHATSAPP_API_KEY)
-        return decrypt_secret(row.value_text if row and row.value_text else "")
-
-    async def get_whatsapp_webhook_verify_token(self) -> str:
-        row = await self.repo.get_setting(self.WHATSAPP_WEBHOOK_VERIFY_TOKEN)
-        return decrypt_secret(row.value_text if row and row.value_text else "")
-
-    async def get_whatsapp_app_secret(self) -> str:
-        row = await self.repo.get_setting(self.WHATSAPP_APP_SECRET)
-        return decrypt_secret(row.value_text if row and row.value_text else "")

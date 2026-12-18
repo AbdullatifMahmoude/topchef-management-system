@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Admin -- توب شيف</title>
   <link rel="icon" href="/assets/توب شيف 1.png" />
-  <link rel="stylesheet" href="css/admin.css?v=20261027-report-order-detail" />
+  <link rel="stylesheet" href="css/admin.css?v=20261218-cashier-link" />
 </head>
 
 <body>
@@ -27,6 +27,7 @@
       </div>
       <div class="menu_btn">
         <button class="side_btn" data-page="home"><svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z"/></svg><span>الرئيسية</span></button>
+        <a class="side_btn" href="/cashier/cashier.html" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="10" width="18" height="11" rx="2"/><path d="M7 10V4h10v6M7 16h10"/></svg><span>الكاشير</span></a>
         <button class="side_btn" data-page="items"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/><circle cx="18" cy="18" r="2"/></svg><span>إدارة الأصناف</span></button>
         <button class="side_btn" data-page="categories"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg><span>التصنيفات</span></button>
         <button class="side_btn" data-page="delivery"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg><span>المستخدمين</span></button>
@@ -642,44 +643,6 @@
           <div id="loyaltySettingsNotice" class="settings_notice" role="status" hidden></div>
           <div class="settings_actions"><button id="saveLoyaltySettings" type="submit">حفظ قواعد النقاط</button></div>
         </form>
-        <form id="whatsappSettingsForm" class="settings_card" hidden>
-          <div class="settings_card_title">
-            <span class="whatsapp_mark">W</span>
-            <div><h2>إعدادات WhatsApp API</h2><p>المفتاح لا يظهر مرة أخرى بعد حفظه حفاظًا على سريته.</p></div>
-          </div>
-          <label class="settings_field">
-            <span>API Key</span>
-            <div class="settings_secret_row">
-              <input id="whatsappApiKey" type="password" autocomplete="new-password" placeholder="أدخل مفتاح الربط" maxlength="2000">
-              <button id="toggleWhatsAppApiKey" type="button">إظهار</button>
-            </div>
-            <small id="whatsappApiKeyStatus">لم يتم تحميل حالة المفتاح بعد</small>
-          </label>
-          <div class="settings_grid">
-            <label class="settings_field"><span>Phone Number ID</span><input id="whatsappPhoneNumberId" type="text" inputmode="numeric" placeholder="مثال: 123456789012345"></label>
-            <label class="settings_field"><span>رقم واتساب النظام الآلي</span><input id="whatsappBusinessPhone" type="text" inputmode="tel" dir="ltr" placeholder="201129820007"></label>
-            <label class="settings_field"><span>رقم واتساب خدمة العملاء</span><input id="whatsappCustomerServicePhone" type="text" inputmode="tel" dir="ltr" placeholder="201012345678"></label>
-            <label class="settings_field"><span>رابط المنيو</span><input id="whatsappMenuUrl" type="url" dir="ltr" placeholder="https://topchefeg.com/"></label>
-            <label class="settings_field"><span>Graph API Version</span><input id="whatsappGraphVersion" type="text" dir="ltr" placeholder="v23.0"></label>
-            <label class="settings_field"><span>كود لغة القالب</span><input id="whatsappLanguageCode" type="text" dir="ltr" placeholder="ar"></label>
-            <label class="settings_field"><span>قالب الرسالة الجماعية</span><input id="whatsappBulkTemplateName" type="text" dir="ltr" placeholder="topchef_bulk_message"></label>
-            <label class="settings_field"><span>Webhook Verify Token</span><input id="whatsappWebhookToken" type="password" autocomplete="new-password" placeholder="يُحفظ مشفرًا"></label>
-            <label class="settings_field"><span>Meta App Secret</span><input id="whatsappAppSecret" type="password" autocomplete="new-password" placeholder="يُحفظ مشفرًا"></label>
-            <label class="settings_field"><span>الحد الأقصى للإرسال الجماعي</span><input id="whatsappBulkLimit" type="number" min="1" max="5000" value="500"></label>
-          </div>
-          <label class="settings_toggle"><input id="whatsappEnabled" type="checkbox"><span>تفعيل واتساب والردود داخل نافذة خدمة العميل</span></label>
-          <div class="settings_template_help">إشعارات الطلب لا تبدأ من المطعم ولا تستخدم قوالب: العميل يرسل أولًا، والنظام يرد ويحدّث الطلب خلال 24 ساعة فقط. اضبط Webhook على <code>/whatsapp/webhook</code>. الإرسال الجماعي بالقالب منفصل وقد يخضع لرسوم Meta.</div>
-          <label class="settings_field">
-            <span>نص الرسالة الجماعية</span>
-            <textarea id="whatsappBulkMessage" rows="7" maxlength="5000" placeholder="اكتب الرسالة الافتراضية هنا..."></textarea>
-            <small><b id="whatsappMessageCount">0</b> / 5000 حرف</small>
-          </label>
-          <div id="whatsappSettingsNotice" class="settings_notice" role="status" hidden></div>
-          <div class="settings_actions">
-            <button id="saveWhatsAppSettings" type="submit">حفظ الإعدادات</button>
-            <button id="sendWhatsAppBulk" class="settings_secondary_btn" type="button">إرسال الرسالة الجماعية</button>
-          </div>
-        </form>
         <form id="paymentSettingsForm" class="settings_card payment_settings_card">
           <div class="settings_card_title">
             <span class="payment_mark">ج.م</span>
@@ -775,13 +738,18 @@
                   <label data-rule="end_time">إلى الساعة<input name="end_time" type="time"></label>
                 </div>
                 <div data-rule="category_ids" class="offer_rule_picker"><strong>التصنيفات المشمولة</strong><div id="offerCategoriesList" class="offer_products_list"></div></div>
-                <div data-rule="buy_product_ids" class="offer_rule_picker"><strong>أصناف الشراء X</strong><div id="offerBuyProductsList" class="offer_products_list"></div></div>
-                <div data-rule="get_product_ids" class="offer_rule_picker"><strong>أصناف الهدية Y</strong><div id="offerGetProductsList" class="offer_products_list"></div></div>
+                <div data-rule="buy_product_ids" class="offer_rule_picker"><strong>أصناف الشراء X</strong><div class="offer_fields_grid"><label>تصنيف الشراء<select id="offerBuyCategory"></select></label></div><div id="offerBuyProductsList" class="offer_products_list"></div></div>
+                <div data-rule="get_product_ids" class="offer_rule_picker"><strong>أصناف الهدية Y</strong><div class="offer_fields_grid"><label>تصنيف الهدية<select id="offerGetCategory"></select></label></div><div id="offerGetProductsList" class="offer_products_list"></div></div>
               </section>
               <section class="offer_form_section offer_scope_section">
                 <div class="offer_section_title"><strong>الأصناف المشمولة</strong><span id="offerScopeSummary">العرض مطبق على كل الأصناف</span></div>
                 <div class="offer_scope_switch"><button type="button" data-scope="all" class="active">كل الأصناف</button><button type="button" data-scope="selected">أصناف محددة</button></div>
                 <div class="offer_product_picker" hidden>
+                  <section id="offerSelectedSection" class="offer_selection" hidden aria-labelledby="offerSelectedHeading">
+                    <strong id="offerSelectedHeading">الأصناف المختارة</strong>
+                    <div id="offerSelectedProducts"></div>
+                  </section>
+                  <div class="offer_fields_grid"><label>التصنيف<select id="offerProductCategory"></select></label></div>
                   <input id="offerProductSearch" type="search" placeholder="ابحث عن صنف...">
                   <div class="offer_product_picker_actions"><button type="button" id="offerSelectAllProducts">تحديد الظاهر</button><button type="button" id="offerClearProducts">إلغاء التحديد</button></div>
                   <div id="offerProductsList" class="offer_products_list"></div>
@@ -921,10 +889,10 @@
     <script src="js/category.js?v=20260820-categories-operations"></script>
     <script src="js/delivery.js?v=20260820-users-operations"></script>
     <script src="js/delivery-operations.js?v=20261218-optional-delivery"></script>
-    <script src="js/offer.js?v=20260825-shared-live"></script>
+    <script src="js/offer.js?v=20261218-offer-quantities"></script>
     <script src="js/shifts.js?v=20261119-shift-cash-difference"></script>
     <script src="js/expenses-admin.js?v=20261026-cash-custody"></script>
-    <script src="js/settings.js?v=20260926-point-rewards"></script>
+    <script src="js/settings.js?v=20261218-settings"></script>
 
     <script src="js/chart.js?v=20261118-cancel-request-confirm"></script>
     <script src="js/orders_dashboard.js?v=20261118-cancel-request-confirm"></script>

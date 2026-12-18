@@ -60,7 +60,6 @@ class Order(Base):
     guest_address = Column(Text, nullable=True)
     # Consent snapshot for this specific order. Existing rows intentionally
     # default to false so a migration can never opt customers in implicitly.
-    whatsapp_initial_contact_allowed = Column(Boolean, nullable=False, default=False, server_default="false")
     
     created_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
     delivery_person_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)

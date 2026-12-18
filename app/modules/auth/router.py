@@ -4,38 +4,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.enums import UserRole
 from app.core.redis import get_redis
-from app.modules.auth.schemas import (
-    ForgotPasswordRequest,
-    LoginRequest,
-    PasswordResetResponse,
-    ResetPasswordRequest,
-    TokenResponse,
-    VerificationChallengeResponse,
-    VerificationStatusResponse,
-)
+from app.modules.auth.schemas import LoginRequest, TokenResponse
 from app.modules.auth.service import AuthService
 from app.modules.infrastructure.delivery import require_delivery_app
 
 router = APIRouter(prefix="/auth", tags=["auth"])
-
-@router.post("/forgot-password", response_model=VerificationChallengeResponse)
-async def forgot_password(
-    data: ForgotPasswordRequest,
-    db: AsyncSession = Depends(get_db),
-    redis = Depends(get_redis),
-):
-    return await AuthService(db, redis=redis).request_password_reset(data.username)
-
-@router.get("/password-reset-status/{challenge_id}", response_model=VerificationStatusResponse)
-async def password_reset_status(challenge_id: str, redis=Depends(get_redis)):
-    from app.modules.settings.whatsapp_verification import challenge_status
-    return VerificationStatusResponse(verified=await challenge_status(redis, challenge_id))
-
-@router.post("/reset-password", response_model=PasswordResetResponse)
-async def reset_password(data: ResetPasswordRequest, db: AsyncSession = Depends(get_db), redis=Depends(get_redis)):
-    await AuthService(db, redis=redis).reset_password(data.username, data.challenge_id, data.new_password)
-    return PasswordResetResponse(message="تم تغيير كلمة المرور بنجاح")
-
 
 @router.post("/login", response_model=TokenResponse)
 async def login(
@@ -46,7 +19,7 @@ async def login(
 ):
     if role == UserRole.DELIVERY:
         require_delivery_app()
-    auth_service = AuthService(db, redis=redis)
+    auth_service = AuthService(db)
     response = await auth_service.login(login_data, expected_role=role) if role else await auth_service.login(login_data)
     
     # Start shift only if the user is a cashier

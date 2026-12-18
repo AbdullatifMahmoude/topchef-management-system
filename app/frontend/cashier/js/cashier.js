@@ -1,4 +1,5 @@
 const API_BASE = window.location.origin;
+const adminCashierView = document.body.dataset.cashierRole === "admin";
 const TOPCHEF_PRINT_AGENT_URL = "http://127.0.0.1:8199";
 
 // Print Agent bridge: sends invoice data to the native local service only.
@@ -522,7 +523,7 @@ let selectedPaymentMethod = "cash";
 function refreshCashReceiptControl() {
   const label = document.getElementById("cashReceivedAtCheckoutLabel");
   const checkbox = document.getElementById("cashReceivedAtCheckout");
-  const eligible = selectedPaymentMethod === "cash" && ["takeaway", "dine_in"].includes(orderType);
+  const eligible = !adminCashierView && selectedPaymentMethod === "cash" && ["takeaway", "dine_in"].includes(orderType);
   if (label) label.style.display = eligible ? "block" : "none";
   if (!eligible && checkbox) checkbox.checked = false;
   const digitalLabel = document.getElementById("digitalPaymentVerifiedLabel");
@@ -709,6 +710,58 @@ function scheduleOffersRefresh(delay = 120) {
   offersRefreshTimer = setTimeout(refreshActiveOffers, delay);
 }
 
+function addCashierOfferProducts(offer) {
+  const rules = offer.rules || {};
+  let requirements;
+  if (offer.discount_type === "combo") {
+    requirements = rules.requirements || [];
+    if (!requirements.length) return false;
+  } else if (offer.discount_type === "buy_x_get_y") {
+    requirements = [
+      ...(rules.buy_product_ids || []).slice(0, 1).map(product_id => ({ product_id, quantity: rules.buy_quantity })),
+      ...(rules.get_product_ids || []).slice(0, 1).map(product_id => ({ product_id, quantity: rules.get_quantity })),
+    ];
+  } else {
+    const quantity = offer.discount_type === "buy_one_get_one" ? 2 : rules.quantity_required || offer.min_quantity || 1;
+    requirements = (offer.product_ids || []).map(product_id => ({ product_id, quantity }));
+  }
+
+  const quantities = new Map();
+  for (const requirement of requirements) {
+    const id = Number(requirement.product_id);
+    const quantity = Number(requirement.quantity ?? 1);
+    if (!Number.isSafeInteger(quantity) || quantity < 1) return false;
+    quantities.set(id, Math.max(quantities.get(id) || 0, quantity));
+  }
+
+  const additions = [];
+  for (const [id, quantity] of quantities) {
+    const product = products.find(item => Number(item.id) === id);
+    if (!product?.is_available || isDailyUnavailable(product)) return false;
+    const variants = (product.variants || [])
+      .filter(variant => Number.isFinite(Number(variant.price)) && Number(variant.price) > 0)
+      .sort((a, b) => Number(a.price) - Number(b.price));
+    const variant = variants[0];
+    if (!variant) return false;
+    const productQty = cart.reduce((sum, entry) => Number(String(entry.item.id).split("_")[0]) === id ? sum + entry.qty : sum, 0);
+    if (productQty >= quantity) continue;
+    const hasSizes = product.variants.length > 1;
+    const item = {
+      id: hasSizes ? `${id}_${variant.id}` : product.id,
+      name: hasSizes ? `${product.product_name} (${variant.name})` : product.product_name,
+      price: Number(variant.price),
+    };
+    additions.push({ item, qty: quantity - productQty });
+  }
+
+  for (const addition of additions) {
+    const existing = cart.find(entry => String(entry.item.id) === String(addition.item.id));
+    if (existing) existing.qty += addition.qty;
+    else cart.push(addition);
+  }
+  return true;
+}
+
 document.getElementById("cashier_offers_list")?.addEventListener("click", (event) => {
   const button = event.target.closest("[data-apply-offer]");
   if (!button) return;
@@ -720,6 +773,10 @@ document.getElementById("cashier_offers_list")?.addEventListener("click", (event
       showToast("أدخل بيانات العميل ورقم هاتفه أولًا لتطبيق هذا العرض", "error");
       return;
     }
+    if (!addCashierOfferProducts(offer)) {
+      showToast("بعض مكونات العرض غير متاحة", "error");
+      return;
+    }
     selectedOfferCode = code;
     const typeInput = document.getElementById("discount_type"), valueInput = document.getElementById("discount_value"), reasonInput = document.getElementById("discount_reason");
     if (typeInput) typeInput.value = "";
@@ -727,7 +784,7 @@ document.getElementById("cashier_offers_list")?.addEventListener("click", (event
     if (reasonInput) reasonInput.value = "";
   }
   renderCashierOffersBoard();
-  updatePricingPreview();
+  renderCart();
 });
 document.getElementById("cashier_offers_toggle")?.addEventListener("click", (event) => {
   const board = document.getElementById("cashier_offers_board"), collapsed = board.classList.toggle("collapsed");
@@ -1537,6 +1594,12 @@ let _lastSuccessfulPricingData = null;
 let _pricingGeneration = 0;
 
 function displayCashierPricing(pricing) {
+  const offerDiscount = document.getElementById("cart_offer_discount");
+  const discount = Number(pricing?.discount_amount || 0);
+  if (offerDiscount) {
+    offerDiscount.hidden = !selectedOfferCode || discount <= 0;
+    offerDiscount.textContent = `خصم العرض: ${discount.toFixed(2)} ج.م`;
+  }
   const totalEl = document.getElementById("total_price");
   if (totalEl && pricing?.total_amount != null) {
     totalEl.textContent = parseFloat(pricing.total_amount).toFixed(2) + " ج.م";
@@ -1545,6 +1608,8 @@ function displayCashierPricing(pricing) {
 
 async function updatePricingPreview() {
   const generation = ++_pricingGeneration;
+  const offerDiscount = document.getElementById("cart_offer_discount");
+  if (offerDiscount) offerDiscount.hidden = true;
   if (_pricingAbortController) _pricingAbortController.abort();
   _pricingAbortController = null;
   _pricingInFlightBody = null;
@@ -2137,9 +2202,11 @@ function showGlobalLoader(show) {
 // ===================================================
 //  Start
 // ===================================================
-init();
-renderOrderTypeButtons();
-renderOrderTypeBadge();
+if (document.body.dataset.cashierRole) {
+  init();
+  renderOrderTypeButtons();
+  renderOrderTypeBadge();
+}
 
 // ===================================================
 //  Delivery Riders Tab Logic
@@ -2199,7 +2266,7 @@ async function renderRidersTab() {
         <td style="padding:15px; font-weight:800;">${r.active_orders || 0}</td>
         <td style="padding:15px; color:var(--color-accent); font-weight:800;">${r.delivered_orders || 0}</td>
         <td style="padding:15px; font-weight:800;">${Number(r.cash_amount || 0).toFixed(2)} ج.م</td>
-        <td style="padding:15px; font-weight:800;">${outstandingAvailable && pendingAvailable ? `<span>مؤكد: ${Number(riderCash.get(Number(r.id)) || 0).toFixed(2)} ج.م</span><small class="rider_cash_pending">بانتظار تسليم مباشر: ${Number(riderPending.get(Number(r.id)) || 0).toFixed(2)} ج.م</small>${Number(riderCash.get(Number(r.id)) || 0) + Number(riderPending.get(Number(r.id)) || 0) > 0 ? `<button type="button" class="cash_custody_button" onclick="showRiderCashOutstanding(${Number(r.id)})">تسوية النقد</button>` : ""}` : "تعذر تحميل عهدة المندوب"}</td>
+        <td style="padding:15px; font-weight:800;">${outstandingAvailable && pendingAvailable ? `<span>مؤكد: ${Number(riderCash.get(Number(r.id)) || 0).toFixed(2)} ج.م</span><small class="rider_cash_pending">بانتظار تسليم مباشر: ${Number(riderPending.get(Number(r.id)) || 0).toFixed(2)} ج.م</small>${Number(riderCash.get(Number(r.id)) || 0) + Number(riderPending.get(Number(r.id)) || 0) > 0 ? `<button type="button" class="cash_custody_button" data-cashier-only onclick="showRiderCashOutstanding(${Number(r.id)})">تسوية النقد</button>` : ""}` : "تعذر تحميل عهدة المندوب"}</td>
         <td style="padding:15px; font-weight:800;">${Number(r.digital_amount || 0).toFixed(2)} ج.م</td>
         <td style="padding:15px; font-weight:900; color:var(--color-primary);">${Number(r.delivery_fees || 0).toFixed(2)} ج.م</td>
         <td style="padding:15px; font-weight:900; color:#fff0d0;">${Number(r.order_value || 0).toFixed(2)} ج.م</td>
@@ -2620,14 +2687,17 @@ async function fetchAllOrdersServer(page = 1, silent = false) {
   allOrdersCurrentPage = page;
   if (!silent) showGlobalLoader(true);
   try {
-    const shiftResponse = await apiFetch("/shifts/current/cash", { hideLoader: true });
-    if (!shiftResponse.ok) {
-      const error = await shiftResponse.json().catch(() => ({}));
-      throw new Error(error.detail || "تعذر تحديد الشيفت الحالي");
+    let url = `/orders/?page=${page}&page_size=${ordersPageSize}&source=cashier`;
+    if (!adminCashierView) {
+      const shiftResponse = await apiFetch("/shifts/current/cash", { hideLoader: true });
+      if (!shiftResponse.ok) {
+        const error = await shiftResponse.json().catch(() => ({}));
+        throw new Error(error.detail || "تعذر تحديد الشيفت الحالي");
+      }
+      const shift = await shiftResponse.json();
+      if (!shift.active || !shift.shift_id) throw new Error("لا يوجد شيفت مفتوح لهذا الكاشير");
+      url += `&shift_id=${shift.shift_id}`;
     }
-    const shift = await shiftResponse.json();
-    if (!shift.active || !shift.shift_id) throw new Error("لا يوجد شيفت مفتوح لهذا الكاشير");
-    let url = `/orders/?page=${page}&page_size=${ordersPageSize}&source=cashier&shift_id=${shift.shift_id}`;
     if (allOrdersFilter === "unprinted") {
       url += "&is_printed=false";
     } else if (allOrdersFilter !== "all") {
@@ -4539,7 +4609,7 @@ async function loadOrderCashCustody(orderId) {
     const canCollect = order && order.order_type !== "delivery" && order.order_status !== "cancelled" && Number(data.uncollected) > 0;
     const canHandoff = order && order.order_type === "delivery" && Number(data.rider_holding) > 0;
     const canDirect = order && order.order_type === "delivery" && (order.delivery_person_id || (data.legacy_same_shift && order.order_status === "delivered")) && !["new", "cancelled"].includes(order.order_status) && Number(data.restaurant_due) > 0 && Number(data.customer_paid) === 0 && Number(data.cashier_received) === 0 && Number(data.rider_holding) === 0;
-    target.innerHTML = `<strong>عهدة النقد لهذا الطلب</strong>${data.legacy_same_shift ? '<p>الطلب اتسجل قبل النشر في نفس الشيفت. تحصيله غير مؤكد لحد ما تسجل الاستلام الفعلي.</p>' : ""}<p>حصة المطعم: ${format(data.restaurant_due)} ج.م • وصل للصندوق: ${format(data.cashier_received)} ج.م • مع المندوب مؤكد: ${format(data.rider_holding)} ج.م • لم يؤكد تحصيله: ${format(data.uncollected)} ج.م</p><div class="cash_custody_actions">${canCollect ? '<button type="button" class="cash_custody_button" data-cash-action="collect">أؤكد استلام النقد من العميل</button>' : ""}${canHandoff ? '<button type="button" class="cash_custody_button" data-cash-action="handoff">أؤكد استلام النقد من المندوب</button>' : ""}${canDirect ? '<button type="button" class="cash_custody_button" data-cash-action="direct">تسوية مباشرة من المندوب</button>' : ""}</div><small>كل تأكيد يُحفظ باسم المستخدم ووقت العملية. عند وجود فرق في المبلغ راجع الإدارة.</small>`;
+    target.innerHTML = `<strong>عهدة النقد لهذا الطلب</strong>${data.legacy_same_shift ? '<p>الطلب اتسجل قبل النشر في نفس الشيفت. تحصيله غير مؤكد لحد ما تسجل الاستلام الفعلي.</p>' : ""}<p>حصة المطعم: ${format(data.restaurant_due)} ج.م • وصل للصندوق: ${format(data.cashier_received)} ج.م • مع المندوب مؤكد: ${format(data.rider_holding)} ج.م • لم يؤكد تحصيله: ${format(data.uncollected)} ج.م</p><div class="cash_custody_actions" data-cashier-only>${canCollect ? '<button type="button" class="cash_custody_button" data-cash-action="collect">أؤكد استلام النقد من العميل</button>' : ""}${canHandoff ? '<button type="button" class="cash_custody_button" data-cash-action="handoff">أؤكد استلام النقد من المندوب</button>' : ""}${canDirect ? '<button type="button" class="cash_custody_button" data-cash-action="direct">تسوية مباشرة من المندوب</button>' : ""}</div><small>كل تأكيد يُحفظ باسم المستخدم ووقت العملية. عند وجود فرق في المبلغ راجع الإدارة.</small>`;
     if (order?.order_status === "cancelled" && data.movements?.some((movement) => movement.reversal_of_id)) {
       const notice = document.createElement("p");
       notice.textContent = "الطلب ملغي، وسُجّلت تصحيحات لحركات التحصيل مع الاحتفاظ بالسجل الأصلي.";
@@ -4604,6 +4674,10 @@ async function confirmDigitalPaymentForOrder(orderId) {
   if (!response.ok) throw new Error("تعذر مراجعة وسيلة دفع الطلب");
   const order = await response.json();
   if (!["instapay", "wallet"].includes(order.payment_method)) return false;
+  if (adminCashierView) {
+    showToast("تأكيد وصول التحويل متاح من حساب الكاشير", "error");
+    return null;
+  }
   const confirmed = await showCustomActionConfirm(
     `هل راجعت حساب المطعم وتأكدت إن تحويل ${Number(order.total_amount).toFixed(2)} جنيه وصل بالفعل؟`
   );
@@ -5644,6 +5718,10 @@ async function updateEditOrderConfirm() {
 
   let digitalPaymentVerified = false;
   if (["instapay", "wallet"].includes(editModalState.originalOrder?.payment_method)) {
+    if (adminCashierView) {
+      showToast("تعديل طلب التحويل يتطلب تأكيده من حساب الكاشير", "error");
+      return;
+    }
     digitalPaymentVerified = await showCustomActionConfirm("هل راجعت حساب المطعم وتأكدت إن مبلغ التحويل بعد التعديل وصل بالفعل؟");
     if (!digitalPaymentVerified) return;
   }

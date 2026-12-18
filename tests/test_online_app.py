@@ -9,6 +9,12 @@ class OnlineApplicationTests(unittest.TestCase):
         self.assertFalse([path for path in paths if "desktop" in path])
         self.assertIn("/health", paths)
 
+    def test_public_menu_uses_regular_catalog_routes(self):
+        paths = {route.path for route in app.routes}
+        self.assertIn("/menu/categories", paths)
+        self.assertIn("/menu/products", paths)
+        self.assertFalse(any(path.startswith("/ai-menu") for path in paths))
+
 
 if __name__ == "__main__":
     unittest.main()

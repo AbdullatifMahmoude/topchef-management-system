@@ -30,8 +30,4 @@ class CustomerResponse(CustomerBase):
     model_config = ConfigDict(from_attributes=True)
     id: int
     created_at: datetime
-    whatsapp_status: str = "unknown"
-    whatsapp_consent_at: datetime | None = None
-    whatsapp_checked_at: datetime | None = None
-    whatsapp_failure_reason: str | None = None
     addresses: list[CustomerAddressResponse] = []

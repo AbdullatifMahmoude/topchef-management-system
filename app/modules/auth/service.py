@@ -1,4 +1,3 @@
-import hashlib
 import time
 from collections import defaultdict
 
@@ -7,27 +6,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.enums import UserRole
 from app.core.exceptions import AuthenticationError, AuthorizationError
 from app.core.logging import logger
-from app.core.security import create_access_token, get_password_hash, verify_password
+from app.core.security import create_access_token, verify_password
 from app.modules.auth.repository import AuthRepository
 from app.modules.auth.schemas import LoginRequest, TokenResponse
-from app.modules.settings.whatsapp_verification import (
-    consume_verified_challenge,
-    create_inbound_challenge,
-)
-from app.modules.users.repository import UserRepository
 
 # In-memory failed login tracker: { username: { "count": int, "locked_until": float } }
 _login_attempts: dict[str, dict] = defaultdict(lambda: {"count": 0, "locked_until": 0.0})
 _MAX_FAILED_ATTEMPTS = 5
 _LOCKOUT_DURATION_SECONDS = 300  # 5 minutes
-_password_reset_requests: dict[str, float] = {}
-_PASSWORD_RESET_COOLDOWN_SECONDS = 60
 
 
 class AuthService:
-    def __init__(self, db: AsyncSession, redis=None):
+    def __init__(self, db: AsyncSession):
         self.db = db
-        self.redis = redis
         self.repo = AuthRepository(db)
 
     async def login(self, credentials: LoginRequest, *, expected_role: UserRole | None = None) -> TokenResponse:
@@ -73,15 +64,20 @@ class AuthService:
         }
         access_token = create_access_token(data=token_data)
 
-        logger.info("User login succeeded user_id=%s role=%s", user.id, user.role.value)
-
-        return TokenResponse(
+        response = TokenResponse(
             access_token=access_token,
             token_type="bearer",
             user_id=user.id,
             username=user.username,
             role=user.role,
         )
+        if expected_role == UserRole.DELIVERY:
+            if not await self.repo.mark_captain_online(response.user_id):
+                raise AuthorizationError("Account cannot sign in to this application")
+            await self.db.commit()
+
+        logger.info("User login succeeded user_id=%s role=%s", response.user_id, response.role.value)
+        return response
 
     @staticmethod
     def _record_failed_attempt(username_key: str):
@@ -93,52 +89,3 @@ class AuthService:
                 "Account '%s' locked for %ds after %d consecutive failed login attempts",
                 username_key, _LOCKOUT_DURATION_SECONDS, attempt_info["count"],
             )
-
-    async def request_password_reset(self, username: str) -> dict:
-        if not await self._allow_password_reset_request(username):
-            raise AuthenticationError("انتظر دقيقة قبل إنشاء محاولة تحقق جديدة")
-        user = await UserRepository(self.db).get_by_name(username)
-        phone = user.phone if user and user.is_active else "01000000000"
-        return await create_inbound_challenge(
-            self.db, self.redis, phone=phone, actor_type="staff",
-            actor_id=user.id if user and user.is_active else None, purpose="reset_password",
-        )
-
-    async def _allow_password_reset_request(self, username: str) -> bool:
-        username_key = username.lower().strip()
-        key_hash = hashlib.sha256(username_key.encode()).hexdigest()
-        redis_key = f"auth:password-reset:{key_hash}"
-        if self.redis is not None:
-            try:
-                count = await self.redis.incr(redis_key)
-                if count == 1:
-                    await self.redis.expire(redis_key, _PASSWORD_RESET_COOLDOWN_SECONDS)
-                return count == 1
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("Password reset Redis rate limit unavailable: %s", exc)
-
-        now = time.monotonic()
-        expired = [
-            key for key, requested_at in _password_reset_requests.items()
-            if now - requested_at >= _PASSWORD_RESET_COOLDOWN_SECONDS
-        ]
-        for key in expired:
-            _password_reset_requests.pop(key, None)
-        last_request = _password_reset_requests.get(key_hash, 0)
-        if now - last_request < _PASSWORD_RESET_COOLDOWN_SECONDS:
-            return False
-        _password_reset_requests[key_hash] = now
-        return True
-
-    async def reset_password(self, username: str, challenge_id: str, new_password: str) -> None:
-        user = await UserRepository(self.db).get_by_name(username)
-        if not user or not user.is_active:
-            raise AuthenticationError("تعذر تأكيد الحساب")
-        record = await consume_verified_challenge(
-            self.redis, challenge_id, actor_type="staff", purpose="reset_password",
-        )
-        if record.get("actor_id") != user.id:
-            raise AuthenticationError("تعذر تأكيد الحساب")
-        user.hashed_password = get_password_hash(new_password)
-        _login_attempts.pop(user.username.lower(), None)
-        await self.db.flush()

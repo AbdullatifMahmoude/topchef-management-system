@@ -5,6 +5,7 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 from app.core.enums import DiscountType, ProductType
+from app.core.exceptions import ValidationError
 from app.modules.menu.models import Product
 from app.modules.offer.models import Offer
 from app.modules.offer.service import OfferService
@@ -79,6 +80,29 @@ class AdvancedOfferLogicTests(unittest.IsolatedAsyncioTestCase):
         model = offer(DiscountType.COMBO, product_ids=(1, 2), rules={"combo_price": 70, "requirements": [{"product_id": 1, "quantity": 1}, {"product_id": 2, "quantity": 1}]})
         result = await calculate(model, [item(1, 2, 50), item(2, 2, 40)])
         self.assertEqual(result.discount_amount, Decimal("40.00"))
+
+    async def test_combo_combines_variants_and_requires_each_configured_quantity(self):
+        model = offer(DiscountType.COMBO, product_ids=(1, 2), rules={
+            "combo_price": 100,
+            "requirements": [{"product_id": 1, "quantity": 2}, {"product_id": 2, "quantity": 1}],
+        })
+        OfferService._validate_configuration(model)
+
+        result = await calculate(model, [item(1, 1, 55), item(1, 1, 50), item(2, 1, 40), item(3, 1, 20)])
+        self.assertEqual(result.discount_amount, Decimal("40.00"))
+        with self.assertRaises(ValidationError):
+            await calculate(model, [item(1, 1, 50), item(2, 1, 40)])
+
+    def test_combo_rejects_invalid_quantities_and_duplicate_products(self):
+        for requirements in [
+            [{"product_id": 1, "quantity": 0}],
+            [{"product_id": 1, "quantity": 1.5}],
+            [{"product_id": 1, "quantity": 1}, {"product_id": 1, "quantity": 2}],
+        ]:
+            with self.subTest(requirements=requirements), self.assertRaises(ValidationError):
+                OfferService._validate_configuration(offer(DiscountType.COMBO, rules={
+                    "combo_price": 100, "requirements": requirements,
+                }))
 
     async def test_buy_x_get_y_discounts_reward_units(self):
         model = offer(DiscountType.BUY_X_GET_Y, product_ids=(1, 2), rules={"buy_product_ids": [1], "get_product_ids": [2], "buy_quantity": 2, "get_quantity": 1, "reward_percent": 100})

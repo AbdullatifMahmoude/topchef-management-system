@@ -152,12 +152,14 @@ def test_session_pooler_keeps_bounded_application_pool():
     assert "poolclass" not in kwargs
 
 
-def test_whatsapp_worker_is_started_only_by_leader_election():
-    source = inspect.getsource(lifespan)
-    assert "if settings.WHATSAPP_OUTBOX_ENABLED and not settings.WHATSAPP_INTEGRATION_PAUSED:" in source
-    assert "on_leader_elected(whatsapp_outbox_worker.start)" in source
-    assert "on_leader_lost(whatsapp_outbox_worker.stop)" in source
-    assert "await whatsapp_outbox_worker.start()" not in source
+def test_retired_messaging_endpoints_are_absent():
+    paths = app.openapi()["paths"]
+    assert "/auth/login" in paths
+    assert "/settings/menu-checkout" in paths
+    assert "/auth/forgot-password" not in paths
+    assert "/auth/password-reset-status/{challenge_id}" not in paths
+    assert "/auth/reset-password" not in paths
+    assert not any(path.startswith(("/whatsapp", "/settings/whatsapp", "/integrations/meta-agent")) for path in paths)
 
 
 def test_private_websocket_does_not_materialize_order_snapshot():
