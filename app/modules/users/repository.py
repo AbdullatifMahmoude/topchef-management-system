@@ -55,10 +55,12 @@ class UserRepository:
 
     async def list_assignable_delivery_users(self):
         from app.core.config import settings
+        from app.modules.orders.models import has_active_delivery
 
         user = models.User
         query = select(
             user.id, user.username, user.full_name, user.role, user.phone, user.is_active,
+            has_active_delivery(user.id).label("on_delivery"),
         ).where(
             user.role == UserRole.DELIVERY, user.is_deleted.is_(False),
             user.is_active.is_(True),

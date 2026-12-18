@@ -1,4 +1,6 @@
+import asyncio
 import json
+import time
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
@@ -31,6 +33,7 @@ WS_CHANNEL_ROLES = {
     "admin": {UserRole.ADMIN.value},
     "cashier": {UserRole.ADMIN.value, UserRole.CASHIER.value},
     "default": {UserRole.ADMIN.value, UserRole.CASHIER.value},
+    "delivery": {UserRole.DELIVERY.value},
 }
 
 
@@ -238,7 +241,7 @@ async def get_rider_stats(
         business_day_start as get_business_day_start,
     )
     from app.core.enums import OrderStatus, OrderType, PaymentMethod, UserRole
-    from app.modules.orders.models import Order
+    from app.modules.orders.models import Order, has_active_delivery
     from app.modules.users.models import User
 
     if getattr(current_user, "role", None) == UserRole.DELIVERY:
@@ -251,11 +254,11 @@ async def get_rider_stats(
     business_day_start = get_business_day_start(business_date)
     now = datetime.now(ORDER_STORAGE_TZ).replace(tzinfo=None)
     users_result = await db.execute(
-        select(User)
+        select(User, has_active_delivery(User.id))
         .where(and_(User.role == UserRole.DELIVERY, User.is_deleted == False))
         .order_by(User.full_name, User.username)
     )
-    delivery_users = list(users_result.scalars().all())
+    delivery_users = users_result.all()
 
     orders_result = await db.execute(
         select(Order).options(selectinload(Order.delivery_person), selectinload(Order.address))
@@ -276,8 +279,9 @@ async def get_rider_stats(
             "username": user.username,
             "phone": user.phone,
             "availability": (
-                ({"break": "busy", "online": "available"}.get(user.delivery_availability, "offline")
-                 if connected_delivery else "available")
+                ({"break": "busy", "online": "busy" if on_delivery else "available"}
+                 .get(user.delivery_availability, "offline") if connected_delivery
+                 else "busy" if on_delivery else "available")
                 if user.is_active else "offline"
             ),
             "can_assign": user.is_active and (not connected_delivery or user.delivery_availability == "online"),
@@ -291,7 +295,7 @@ async def get_rider_stats(
             "delivery_fees": 0.0,
             "order_numbers": [],
         }
-        for user in delivery_users
+        for user, on_delivery in delivery_users
     }
 
     operational_orders = []
@@ -320,8 +324,6 @@ async def get_rider_stats(
                 rider["delivered_orders"] += 1
             elif order.order_status in [OrderStatus.CONFIRMED, OrderStatus.OUT_FOR_DELIVERY]:
                 rider["active_orders"] += 1
-                if rider["availability"] == "available":
-                    rider["availability"] = "busy"
             # A rider settlement needs to show the full amount attached to the
             # payment method.  The rider fee is already exposed separately in
             # `delivery_fees`, while `order_value` is the amount to remit to the
@@ -451,6 +453,11 @@ async def websocket_orders(
         logger.warning("WebSocket authorization rejected channel=%s user_id=%s", channel, payload["user_id"])
         await websocket.close(code=4403, reason="Not authorized for this channel")
         return
+    delivery_timeout = None
+    if channel == "delivery":
+        delivery_timeout = max(0, payload["exp"] - time.time())
+        channel = f"delivery:{user.id}"
+        await db.rollback()
     await order_events_manager.connect(websocket, channel, already_accepted=True)
     try:
         # Initial order data is fetched through the paginated HTTP endpoints.
@@ -458,15 +465,18 @@ async def websocket_orders(
         # of orders and all eager-loaded relationships for every reconnect.
         await websocket.send_json({"type": "CONNECTION_READY"})
 
-        while True:
-            message = await websocket.receive_text()
-            try:
-                payload = json.loads(message)
-            except json.JSONDecodeError:
-                continue
+        async with asyncio.timeout(delivery_timeout):
+            while True:
+                message = await websocket.receive_text()
+                try:
+                    payload = json.loads(message)
+                except json.JSONDecodeError:
+                    continue
 
-            if payload.get("type") in {"heartbeat", "HEARTBEAT"}:
-                await websocket.send_json({"type": "HEARTBEAT_ACK"})
+                if isinstance(payload, dict) and payload.get("type") in {"heartbeat", "HEARTBEAT"}:
+                    await websocket.send_json({"type": "HEARTBEAT_ACK"})
+    except TimeoutError:
+        await websocket.close(code=4401, reason="Authentication expired")
     except WebSocketDisconnect:
         pass
     finally:

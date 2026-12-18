@@ -25,7 +25,7 @@ async def get_list(
     return get_list
 
 
-@router.get("/users/delivery", response_model=list[schemas.UserResponse])
+@router.get("/users/delivery", response_model=list[schemas.AssignableDeliveryUser])
 async def get_delivery_users(
     db: AsyncSession = Depends(get_db),
     _current_user=Depends(require_role(UserRole.ADMIN, UserRole.CASHIER)),

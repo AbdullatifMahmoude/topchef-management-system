@@ -10,8 +10,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.business_calendar import get_current_business_date, is_weekly_holiday
 from app.core.enums import OrderSource, OrderStatus, OrderType, PaymentMethod, UserRole
-from app.core.events import order_events_manager
-from app.core.exceptions import IdempotencyError, NotFoundError, ValidationError
+from app.core.events import order_events_manager, queue_delivery_order_change
+from app.core.exceptions import (
+    AuthorizationError,
+    IdempotencyError,
+    NotFoundError,
+    ValidationError,
+)
 from app.core.protocols import (
     CacheStore,
     OfferServiceInterface,
@@ -423,6 +428,8 @@ class OrderService:
                 "data": payload_data
             })
             await self.notifications.enqueue(payload_data, "created")
+            if order.order_type == OrderType.DELIVERY:
+                queue_delivery_order_change(self.db, order.delivery_person_id)
             
             return order
 
@@ -573,6 +580,7 @@ class OrderService:
             await self.db.scalar(select(models.Order).where(models.Order.id == order_id)
                                  .with_for_update().execution_options(populate_existing=True))
             order = await self.get_order(order_id)
+            previous_captain = order.delivery_person_id
             if (settings.delivery_app_enabled and order.order_type == OrderType.DELIVERY and not commit_before_event
                     and update_data.order_status in (OrderStatus.OUT_FOR_DELIVERY, OrderStatus.DELIVERED)
                     and (order.delivery_ready_at or order.order_status == OrderStatus.CONFIRMED)
@@ -690,6 +698,8 @@ class OrderService:
             completed_schema = schemas.OrderResponse.model_validate(completed_order)
             payload_data = completed_schema.model_dump(mode='json')
             await self.notifications.enqueue(payload_data, "status_changed" if status_changed else "updated")
+            if completed_order.order_type == OrderType.DELIVERY:
+                queue_delivery_order_change(self.db, previous_captain, completed_order.delivery_person_id)
         if commit_before_event or (pending_cancellation and pending_cancellation.status != "pending"):
             await self.db.commit()
         await order_events_manager.emit({
@@ -708,8 +718,24 @@ class OrderService:
             await self.db.scalar(select(models.Order).where(models.Order.id == order_id)
                                  .with_for_update().execution_options(populate_existing=True))
             order = await self.get_order(order_id)
-            if order.delivery_ready_at and order.order_status == OrderStatus.OUT_FOR_DELIVERY:
-                raise ValidationError("لا يمكن تعديل طلب استلمه الكابتن")
+            previous_captain = order.delivery_person_id if order.order_type == OrderType.DELIVERY else None
+            address_during_delivery = (
+                order.order_type == OrderType.DELIVERY
+                and order.order_status == OrderStatus.OUT_FOR_DELIVERY
+                and order.delivery_ready_at is not None
+            )
+            if address_during_delivery:
+                if update_data.model_fields_set != {"customer_address"}:
+                    raise ValidationError("يمكن تعديل عنوان التسليم فقط بعد استلام الكابتن")
+                new_address = (update_data.customer_address or "").strip()
+                if not new_address:
+                    raise ValidationError("اكتب عنوان التسليم الجديد")
+                if await current_return(self.db, order) is not None:
+                    raise ValidationError("لا يمكن تعديل عنوان محاولة اتسجل فيها تعذّر التسليم")
+                if new_address == order.customer_address:
+                    return order
+                update_data.customer_address = new_address
+                update_data.address_id = None
             rider_changed = ("delivery_person_id" in update_data.model_fields_set
                              and update_data.delivery_person_id != order.delivery_person_id)
             if update_data.items is not None or rider_changed:
@@ -734,10 +760,13 @@ class OrderService:
                 "delivery_fee": order.delivery_fee,
                 "items_count": sum(i.quantity for i in order.items) if order.items else 0,
                 "customer_name": order.customer_name,
-                "customer_phone": order.customer_phone
+                "customer_phone": order.customer_phone,
+                "customer_address": order.customer_address,
             }
             
-            if update_data.customer_phone or update_data.customer_name or getattr(update_data, 'customer_address', None):
+            if not address_during_delivery and (
+                update_data.customer_phone or update_data.customer_name or update_data.customer_address
+            ):
                 target_phone = update_data.customer_phone if "customer_phone" in update_data.model_fields_set else order.customer_phone
                 target_name = update_data.customer_name or order.customer_name
                 if update_data.customer_address and not (target_phone and target_name):
@@ -945,6 +974,8 @@ class OrderService:
                 changes.append(f"تعديل الأصناف (من {old_state['items_count']} صنف إلى {new_items_count} صنف)")
             if old_state["customer_name"] != updated_order.customer_name:
                 changes.append(f"تعديل العميل من '{old_state['customer_name'] or 'نقدي'}' إلى '{updated_order.customer_name or 'نقدي'}'")
+            if old_state["customer_address"] != updated_order.customer_address:
+                changes.append("تعديل عنوان التسليم")
 
             if changes:
                 mod_history = models.OrderModificationHistory(
@@ -956,12 +987,15 @@ class OrderService:
                 updated_order.modifications.append(mod_history)
 
             await self.db.flush()
-            await recalculate_order_points(self.db, updated_order)
+            if not address_during_delivery:
+                await recalculate_order_points(self.db, updated_order)
             
             completed_order = await self.get_order(updated_order.id)
             completed_schema = schemas.OrderResponse.model_validate(completed_order)
             payload_data = completed_schema.model_dump(mode='json')
             await self.notifications.enqueue(payload_data, "updated")
+            current_captain = completed_order.delivery_person_id if completed_order.order_type == OrderType.DELIVERY else None
+            queue_delivery_order_change(self.db, previous_captain, current_captain)
         await order_events_manager.emit({
             "type": "ORDER_UPDATED",
             "event": "order.updated",

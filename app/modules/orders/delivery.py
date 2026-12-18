@@ -10,7 +10,7 @@ from sqlalchemy.orm import load_only, selectinload
 from app.core.business_calendar import order_time_in_cairo
 from app.core.config import settings
 from app.core.enums import OrderSource, OrderStatus, OrderType, PaymentMethod, UserRole
-from app.core.events import order_events_manager
+from app.core.events import order_events_manager, queue_delivery_order_change
 from app.core.exceptions import AuthorizationError, NotFoundError
 from app.modules.auth.dependencies import get_current_user
 from app.modules.infrastructure.delivery import require_delivery_app
@@ -108,6 +108,8 @@ def order_payload(order: Order, *, include_details: bool, returned: DeliveryRetu
         "status": status,
         "attempt": returned.attempt if returned else order.delivery_attempt,
     }
+    if status == "out_for_delivery":
+        payload["address_version"] = order.updated_at.isoformat() if order.updated_at else None
     if returned:
         payload["failure_reason"] = returned.reason
     if status != "delivered" or include_details:
@@ -200,7 +202,7 @@ async def list_orders(
         query = query.add_columns(DeliveryReturn).outerjoin(DeliveryReturn, CURRENT_RETURN).where(
             ACTIVE, DeliveryReturn.returned_at.is_(None),
         ).options(
-            load_only(*columns, Order.customer_phone, Order.guest_address, Order.address_id),
+            load_only(*columns, Order.customer_phone, Order.guest_address, Order.address_id, Order.updated_at),
             selectinload(Order.address),
         )
         query = query.order_by(Order.created_at, Order.id)
@@ -218,6 +220,7 @@ async def list_orders(
             for row in orders[:limit]
         ],
         "next_offset": offset + limit if len(orders) > limit else None,
+        **({"captain_id": captain.id} if view == "active" else {}),
     }
 
 
@@ -244,6 +247,7 @@ async def mark_ready(order_id: int, actor: Actor, service: Service, data: Delive
     if order.delivery_ready_at is None:
         order.delivery_ready_at = datetime.now(UTC)
         await service.db.commit()
+        queue_delivery_order_change(service.db, assigned)
     return {"order_id": str(order.id), "delivery_ready_at": order.delivery_ready_at}
 
 
@@ -305,6 +309,7 @@ async def fail(order_id: int, data: DeliveryFailure, captain: Captain, service: 
         order_id=order.id, attempt=order.delivery_attempt, rider_id=captain.id, reason=data.reason,
     ))
     await service.db.commit()
+    queue_delivery_order_change(service.db, captain.id)
     return await order_details(service, order_id, captain.id)
 
 
@@ -362,6 +367,7 @@ async def receive_return(order_id: int, data: DeliveryAttemptAction, actor: Acto
         row.returned_at = datetime.now(UTC)
         row.returned_by = actor.id
         await service.db.commit()
+        queue_delivery_order_change(service.db, row.rider_id)
     return {"status": "returned", "returned_at": row.returned_at}
 
 
@@ -386,5 +392,6 @@ async def retry_delivery(order_id: int, data: RetryDelivery, actor: Actor, servi
     await service.db.flush()
     updated = OrderResponse.model_validate(await service.get_order(order.id)).model_dump(mode="json")
     await service.db.commit()
+    queue_delivery_order_change(service.db, data.captain_id)
     await order_events_manager.emit({"type": "ORDER_UPDATED", "event": "order.updated", "data": updated})
     return {"status": "confirmed", "attempt": order.delivery_attempt}

@@ -174,11 +174,14 @@ AsyncSessionLocal = async_sessionmaker(
 
 
 async def get_db() -> AsyncSession:
+    from app.core.events import publish_delivery_order_changes
+
     async with AsyncSessionLocal() as session:
         try:
             yield session
             if session.in_transaction():
                 await session.commit()
+            await publish_delivery_order_changes(session)
         except Exception:
             if session.in_transaction():
                 await session.rollback()

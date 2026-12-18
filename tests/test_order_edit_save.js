@@ -41,20 +41,23 @@ async function runEdit(verifiedAddress, overrides = {}, patchError = null) {
     window: { updateOrAddAllOrderDOM() {} },
     document: { getElementById() { return null; } },
     console: { error() {} },
+    adminCashierView: overrides.adminCashierView ?? false,
     normalizePhoneDigits: (phone) => phone,
     isValidEgyptianPhone: () => true,
-    showCustomActionConfirm: async () => true,
+    showCustomActionConfirm: overrides.confirm ?? (async () => true),
     showGlobalLoader() {},
     showEditModalCustomerForm() {},
     showToast: (message, kind) => toasts.push([message, kind]),
     printReceipt: (data) => prints.push(data),
     apiFetch: async (path, options) => {
       calls.push([path, options.method || "GET"]);
-      if (options.method === "PATCH") payloads.push(JSON.parse(options.body));
+      const payload = options.method === "PATCH" ? JSON.parse(options.body) : null;
+      if (payload) payloads.push(payload);
+      const error = payload && (typeof patchError === "function" ? patchError(payload) : patchError);
       return {
-        ok: !(patchError && options.method === "PATCH"),
+        ok: !error,
         json: async () => options.method === "PATCH"
-          ? patchError || { ...originalOrder, customer_address: "New address" }
+          ? error || { ...originalOrder, customer_address: "New address" }
           : { ...originalOrder, customer_address: verifiedAddress },
       };
     },
@@ -69,6 +72,41 @@ async function runEdit(verifiedAddress, overrides = {}, patchError = null) {
   assert.deepEqual(saved.calls, [["/orders/42", "PATCH"], ["/orders/42", "GET"]]);
   assert.equal(saved.toasts.at(-1)[1], "success");
   assert.equal(saved.prints.length, 1);
+
+  const existingDelivery = {
+    order_type: "delivery",
+    delivery_person_id: 9,
+    delivery_fee: "20.00",
+    items: [{ product_id: 1, quantity: 1, unit_price: "10.00" }],
+    payment_method: "wallet",
+  };
+  const confirmations = [];
+  const addressOnly = await runEdit("New address", {
+    originalOrder: existingDelivery,
+    editModalState: { selectedDelivery: { id: 9 }, selectedDeliveryFee: 20 },
+    confirm: async (message) => { confirmations.push(message); return true; },
+  }, (payload) => payload.items ? { detail: "أحد الأصناف لم يعد موجودًا" } : null);
+  assert.deepEqual(addressOnly.payloads, [{ customer_address: "New address" }]);
+  assert.equal(addressOnly.toasts.at(-1)[1], "success");
+  assert.equal(confirmations.length, 1);
+
+  const inFlight = await runEdit("New address", {
+    originalOrder: { ...existingDelivery, order_status: "out_for_delivery" },
+    editModalState: { selectedDelivery: { id: 9 }, selectedDeliveryFee: 20 },
+  });
+  assert.deepEqual(inFlight.payloads, [{ customer_address: "New address" }]);
+  assert.equal(inFlight.toasts.at(-1)[1], "success");
+
+  const quantityChanged = await runEdit("New address", {
+    originalOrder: existingDelivery,
+    editModalState: {
+      selectedDelivery: { id: 9 },
+      selectedDeliveryFee: 20,
+      cart: [{ item: { id: 1, price: 10 }, qty: 2 }],
+    },
+  });
+  assert.equal(quantityChanged.payloads[0].items[0].quantity, 2);
+  assert.equal(quantityChanged.payloads[0].digital_payment_verified, true);
 
   const notSaved = await runEdit("Old address");
   assert.equal(notSaved.toasts.at(-1)[1], "error");

@@ -1798,6 +1798,11 @@ async function showDeliveryModal() {
   }
 }
 
+function deliveryRiderOptionLabel(rider) {
+  const name = rider.display_name || rider.full_name || rider.username;
+  return rider.on_delivery ? `${name} — مشغول` : name;
+}
+
 function renderDeliveryNames(riders) {
   const list = document.getElementById("delivery_names_list");
   if (!list) return;
@@ -1811,7 +1816,7 @@ function renderDeliveryNames(riders) {
   riders.forEach((r) => {
     const btn = document.createElement("button");
     btn.className = "delivery_name_btn";
-    btn.textContent = r.full_name || r.username;
+    btn.textContent = deliveryRiderOptionLabel(r);
     btn.onclick = () =>
       showDeliveryFeeSelector({ id: r.id, name: r.full_name || r.username });
     list.appendChild(btn);
@@ -4837,7 +4842,7 @@ function renderRidersInModal(body, order, riders) {
             transition:all 0.2s;"
           onmouseover="this.style.background='rgba(201,168,76,0.25)'"
           onmouseout="this.style.background='rgba(201,168,76,0.1)'"
-        >${r.full_name || r.username}</button>
+        >${escapeOrderText(deliveryRiderOptionLabel(r))}</button>
       `,
         )
         .join("")}
@@ -5331,7 +5336,7 @@ function renderDeliveryNamesInEditModal(riders) {
   riders.forEach((r) => {
     const btn = document.createElement("button");
     btn.className = "delivery_name_btn";
-    btn.textContent = r.full_name || r.username;
+    btn.textContent = deliveryRiderOptionLabel(r);
     btn.onclick = () =>
       showDeliveryFeeSelectorInEditModal({
         id: r.id,
@@ -5711,8 +5716,86 @@ async function updateEditOrderConfirm() {
     return;
   }
 
+  const orig = editModalState.originalOrder;
+
+  // تجهيز الأصناف الجديدة (نفس منطق الكاشير الأساسي للتعامل مع الـ variants)
+  const newItems = editModalState.cart.map((c) => {
+    let prodId = c.item.originalProductId || c.item.id;
+    if (typeof prodId === "string" && prodId.includes("_")) {
+      prodId = parseInt(prodId.split("_")[0], 10);
+    } else {
+      prodId = parseInt(prodId, 10);
+    }
+    return {
+      product_id: prodId,
+      quantity: c.qty,
+      unit_price: c.item.price,
+    };
+  });
+
+  const mappedOrderType =
+    editModalState.orderType === "dine_in"
+      ? "hall"
+      : editModalState.orderType;
+
+  if (!mappedOrderType) {
+    showToast("يجب اختيار نوع الطلب أولاً", "error");
+    return;
+  }
+
+  // تجهيز حمولة البيانات (Payload) للـ PATCH
+  const fullUpdate = {
+    customer_id: orig.customer_id,
+    customer_name: editModalState.customerName,
+    customer_phone: editModalState.customerPhone,
+    order_type: mappedOrderType,
+    customer_notes: orig.customer_notes,
+    internal_notes: orig.internal_notes,
+    items: newItems,
+    address_id: orig.address_id,
+    customer_address: editModalState.customerAddress,
+    delivery_person_id: editModalState.selectedDelivery
+      ? editModalState.selectedDelivery.id
+      : null,
+    delivery_fee:
+      editModalState.orderType === "delivery"
+        ? editModalState.selectedDeliveryFee
+        : editModalState.orderType === "dine_in"
+          ? editModalState.selectedDineInFee
+          : 0,
+    manual_discount_type: editModalState.discountType || null,
+    manual_discount_value: editModalState.discountValue || null,
+    discount_reason: editModalState.discountReason || null,
+  };
+
+  const requestedAddress = fullUpdate.customer_address;
+  const addressChanged = mappedOrderType === "delivery"
+    && requestedAddress !== String(getOrderAddressText(orig) || "").trim();
+  const originalItems = orig.items || [];
+  const addressOnly = addressChanged
+    && orig.order_type === mappedOrderType
+    && fullUpdate.customer_name === String(orig.customer_name || "").trim()
+    && fullUpdate.customer_phone === normalizePhoneDigits(orig.customer_phone || "")
+    && fullUpdate.delivery_person_id === (orig.delivery_person_id ?? null)
+    && Number(fullUpdate.delivery_fee || 0) === Number(orig.delivery_fee || 0)
+    && fullUpdate.manual_discount_type === (orig.discount_type || null)
+    && Number(fullUpdate.manual_discount_value || 0) === Number(orig.discount_value || 0)
+    && fullUpdate.discount_reason === (orig.discount_reason || null)
+    && newItems.length === originalItems.length
+    && newItems.every((item, index) => {
+      const previous = originalItems[index];
+      return item.product_id === Number(previous.product_id)
+        && Number(item.quantity) === Number(previous.quantity)
+        && Number(item.unit_price) === Number(previous.unit_price);
+    });
+
+  if (orig.order_type === "delivery" && orig.order_status === "out_for_delivery" && orig.delivery_ready_at && !addressOnly) {
+    showToast("بعد الاستلام، تقدر تعدّل عنوان التسليم فقط", "error");
+    return;
+  }
+
   let digitalPaymentVerified = false;
-  if (["instapay", "wallet"].includes(editModalState.originalOrder?.payment_method)) {
+  if (!addressOnly && ["instapay", "wallet"].includes(orig.payment_method)) {
     if (adminCashierView) {
       showToast("تعديل طلب التحويل يتطلب تأكيده من حساب الكاشير", "error");
       return;
@@ -5729,60 +5812,9 @@ async function updateEditOrderConfirm() {
   showGlobalLoader(true);
 
   try {
-    const orig = editModalState.originalOrder;
-
-    // تجهيز الأصناف الجديدة (نفس منطق الكاشير الأساسي للتعامل مع الـ variants)
-    const newItems = editModalState.cart.map((c) => {
-      let prodId = c.item.originalProductId || c.item.id;
-      if (typeof prodId === "string" && prodId.includes("_")) {
-        prodId = parseInt(prodId.split("_")[0], 10);
-      } else {
-        prodId = parseInt(prodId, 10);
-      }
-      return {
-        product_id: prodId,
-        quantity: c.qty,
-        unit_price: c.item.price,
-      };
-    });
-
-    const mappedOrderType =
-      editModalState.orderType === "dine_in"
-        ? "hall"
-        : editModalState.orderType;
-
-    if (!mappedOrderType) {
-      alert("يجب اختيار نوع الطلب أولاً");
-      btn.innerHTML = originalBtnHTML;
-      btn.disabled = false;
-      return;
-    }
-
-    // تجهيز حمولة البيانات (Payload) للـ PATCH
-    const payload = {
-      customer_id: orig.customer_id,
-      customer_name: editModalState.customerName,
-      customer_phone: editModalState.customerPhone,
-      order_type: mappedOrderType,
-      customer_notes: orig.customer_notes,
-      internal_notes: orig.internal_notes,
-      items: newItems,
-      address_id: orig.address_id,
-      customer_address: editModalState.customerAddress,
-      delivery_person_id: editModalState.selectedDelivery
-        ? editModalState.selectedDelivery.id
-        : null,
-      delivery_fee:
-        editModalState.orderType === "delivery"
-          ? editModalState.selectedDeliveryFee
-          : editModalState.orderType === "dine_in"
-            ? editModalState.selectedDineInFee
-            : 0,
-      manual_discount_type: editModalState.discountType || null,
-      manual_discount_value: editModalState.discountValue || null,
-      discount_reason: editModalState.discountReason || null,
-      digital_payment_verified: digitalPaymentVerified,
-    };
+    const payload = addressOnly
+      ? { customer_address: requestedAddress }
+      : { ...fullUpdate, digital_payment_verified: digitalPaymentVerified };
 
     // إرسال طلب التحديث (PATCH)
     const res = await apiFetch(`/orders/${orig.id}`, {
@@ -5797,10 +5829,6 @@ async function updateEditOrderConfirm() {
     }
 
     let updatedOrder = await res.json();
-    const requestedAddress = String(payload.customer_address || "").trim();
-    const addressChanged =
-      mappedOrderType === "delivery" &&
-      requestedAddress !== String(getOrderAddressText(orig) || "").trim();
     if (addressChanged) {
       const verifyRes = await apiFetch(`/orders/${orig.id}`, {
         cache: "no-store",

@@ -12,6 +12,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    exists,
     text,
 )
 from sqlalchemy.orm import relationship
@@ -190,6 +191,20 @@ class Order(Base):
             OrderStatus.CANCELLED: []
         }
         return new_status in allowed_transitions.get(self.order_status, [])
+
+
+def has_active_delivery(captain_id):
+    return exists().where(
+        Order.delivery_person_id == captain_id,
+        Order.order_type == OrderType.DELIVERY,
+        Order.order_status == OrderStatus.OUT_FOR_DELIVERY,
+        Order.is_deleted.is_(False),
+        ~exists().where(
+            DeliveryReturn.order_id == Order.id,
+            DeliveryReturn.attempt == Order.delivery_attempt,
+            DeliveryReturn.returned_at.is_not(None),
+        ),
+    )
 
 
 class OrderCancellationRequest(Base):

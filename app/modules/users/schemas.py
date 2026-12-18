@@ -35,3 +35,7 @@ class UserResponse(BaseModel):
         self.display_name = self.full_name or self.username
         return self
 
+
+class AssignableDeliveryUser(UserResponse):
+    on_delivery: bool
+

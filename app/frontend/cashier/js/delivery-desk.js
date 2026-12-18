@@ -88,7 +88,7 @@
 
   async function chooseCaptain(order, action) {
     const riders = await loadAssignableRiders();
-    captain.replaceChildren(...riders.map(rider => new Option(rider.display_name || rider.full_name || rider.username, rider.id)));
+    captain.replaceChildren(...riders.map(rider => new Option(deliveryRiderOptionLabel(rider), rider.id)));
     if (!riders.length) throw new Error('مفيش كباتن متصلين وجاهزين للإسناد');
     captain.selectedIndex = -1;
     fee.disabled = action === 'retry' || order.order_status !== 'new';

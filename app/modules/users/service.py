@@ -66,7 +66,7 @@ class UserService:
         return [schemas.UserResponse.model_validate(c) for c in listusers]
 
     async def list_delivery_users(self):
-        return [schemas.UserResponse.model_validate(row) for row in await self.repo.list_assignable_delivery_users()]
+        return [schemas.AssignableDeliveryUser.model_validate(row) for row in await self.repo.list_assignable_delivery_users()]
 
     async def create_user(self, data:schemas.CreateUser):
         async with self._transaction_scope():

@@ -12,20 +12,15 @@ from app.modules.menu import (
 from app.modules.orders.router import get_rider_stats
 
 
-class _Scalars:
-    def __init__(self, rows):
-        self.rows = rows
-
-    def all(self):
-        return self.rows
-
-
 class _Result:
     def __init__(self, rows):
         self.rows = rows
 
     def scalars(self):
-        return _Scalars(self.rows)
+        return self
+
+    def all(self):
+        return self.rows
 
 
 @pytest.mark.asyncio
@@ -116,7 +111,7 @@ async def test_rider_stats_separates_gross_collection_fee_and_restaurant_remitta
         ),
     ]
     db = AsyncMock()
-    db.execute.side_effect = [_Result([rider]), _Result(orders)]
+    db.execute.side_effect = [_Result([(rider, False)]), _Result(orders)]
 
     result = await get_rider_stats(db=db, current_user=SimpleNamespace())
 

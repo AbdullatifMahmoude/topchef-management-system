@@ -122,6 +122,10 @@ class OrderEventsManager:
                 break
 
     async def broadcast(self, message: dict[str, Any], channel: str = "default"):
+        if channel.startswith("delivery:"):
+            if message.get("type") != "orders_changed":
+                return
+            message = {"type": "orders_changed"}
         if channel == "online":
             event_type = message.get("type")
             if event_type not in self.PUBLIC_EVENT_TYPES:
@@ -148,7 +152,8 @@ class OrderEventsManager:
         async with self._lock:
             channels = list(self.active_connections)
         for channel in channels:
-            await self.broadcast(message, channel)
+            if not channel.startswith("delivery:"):
+                await self.broadcast(message, channel)
 
     async def emit(self, message: dict[str, Any], channel: str = "default"):
         if channel == "default":
@@ -201,3 +206,14 @@ class OrderEventsManager:
 
 
 order_events_manager = OrderEventsManager()
+
+
+def queue_delivery_order_change(session, *captain_ids: int | None) -> None:
+    session.info.setdefault("delivery_order_changes", set()).update(
+        captain_id for captain_id in captain_ids if captain_id is not None
+    )
+
+
+async def publish_delivery_order_changes(session) -> None:
+    for captain_id in session.info.pop("delivery_order_changes", ()):
+        await order_events_manager.emit({"type": "orders_changed"}, f"delivery:{captain_id}")
