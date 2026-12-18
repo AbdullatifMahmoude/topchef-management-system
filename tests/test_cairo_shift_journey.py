@@ -5,6 +5,7 @@ import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import app.main  # noqa: F401
+from app.core.config import settings
 from app.core.database import Base
 from app.core.enums import OrderSource, OrderStatus, OrderType, PaymentMethod, UserRole
 from app.modules.orders.models import Order
@@ -88,7 +89,7 @@ async def test_counter_uses_same_explicit_business_date_as_order():
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         async with async_sessionmaker(engine, expire_on_commit=False)() as db:
-            db.add(Order(order_number="T-0001", order_date=date(2026, 10, 30),
+            db.add(Order(order_number=f"{settings.TERMINAL_ID}-0001", order_date=date(2026, 10, 30),
                          order_source=OrderSource.CASHIER, order_type=OrderType.TAKEAWAY,
                          order_status=OrderStatus.CONFIRMED, payment_method=PaymentMethod.CASH,
                          subtotal=100, total_amount=100))

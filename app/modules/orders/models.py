@@ -49,7 +49,7 @@ class Order(Base):
     __tablename__ = "orders"
 
     id = Column(Integer, primary_key=True, index=True)
-    order_number = Column(String(20), nullable=False)
+    order_number = Column(String(48), nullable=False)
     order_date = Column(Date, default=date.today, nullable=False)
     idempotency_key = Column(String(100), nullable=True, index=True) # Remove unique=True
     

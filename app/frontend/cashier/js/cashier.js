@@ -50,12 +50,6 @@ async function printReceipt(orderData) {
 // End Print Agent bridge.
 
 // Show the human-friendly sequence part of the order number.
-function displayOrderNumber(orderNumber, fallback = "---") {
-  const value = orderNumber ?? fallback;
-  const text = String(value);
-  return text.includes("-") ? text.split("-").pop() : text;
-}
-
 // ===================================================
 //  Global API Fetch Wrapper
 // ===================================================
@@ -1140,6 +1134,7 @@ function showConfirmModal(orderData) {
         internal_notes: null,
         items: items,
         idempotency_key: crypto.randomUUID(),
+        device_id: await getOrderDeviceId(),
         address_id: deliveryCustomerInfo.selectedAddressId || null,
         customer_address: deliveryCustomerInfo.newAddress || null, // ✅ Fix: Send address string so backend can create a record
         delivery_person_id: selectedDelivery ? selectedDelivery.id : null,
@@ -2375,7 +2370,7 @@ function showRiderCashOutstanding(riderId) {
   const overlay = document.createElement("div");
   overlay.id = "riderCashHandoffOverlay";
   overlay.className = "rider_cash_overlay";
-  overlay.innerHTML = `<section class="rider_cash_dialog" role="dialog" aria-modal="true" aria-label="تسوية نقد المندوب"><div class="rider_cash_dialog_header"><div><small>عهدة الدليفري</small><h2>تسوية نقد المندوب</h2></div><button type="button" id="closeRiderCashHandoff" aria-label="إغلاق">×</button></div><p>تظهر حصة المطعم لكل طلب. سجّل الاستلام بعد عدّ النقد الذي سلّمه المندوب فعليًا.</p><div class="rider_cash_orders">${rows.map((row) => `<div class="rider_cash_order"><div><strong>طلب #${escapeOrderText(row.order_number)}</strong><small>${row.mode === "direct" ? (row.rider_id == null ? "مندوب غير مسند في النظام — إقرار استلام من الكاشير" : "المندوب لم يؤكد التحصيل بالتطبيق — إقرار مباشر من الكاشير") : "تحصيل المندوب مؤكد"}</small></div><label>حصة المطعم<input type="number" min="0.01" max="${Number(row.restaurant_cash_due_from_rider)}" step="0.01" value="${Number(row.restaurant_cash_due_from_rider).toFixed(2)}" ${row.mode === "direct" ? "readonly" : ""}></label><button type="button" class="cash_custody_button" data-handoff-order="${Number(row.order_id)}" data-mode="${row.mode}">${row.mode === "direct" ? "استلام مباشر" : "استلام"}</button></div>`).join("")}</div></section>`;
+  overlay.innerHTML = `<section class="rider_cash_dialog" role="dialog" aria-modal="true" aria-label="تسوية نقد المندوب"><div class="rider_cash_dialog_header"><div><small>عهدة الدليفري</small><h2>تسوية نقد المندوب</h2></div><button type="button" id="closeRiderCashHandoff" aria-label="إغلاق">×</button></div><p>تظهر حصة المطعم لكل طلب. سجّل الاستلام بعد عدّ النقد الذي سلّمه المندوب فعليًا.</p><div class="rider_cash_orders">${rows.map((row) => `<div class="rider_cash_order"><div><strong>طلب #${escapeOrderText(displayOrderNumber(row.order_number, row.order_id))}</strong><small>${row.mode === "direct" ? (row.rider_id == null ? "مندوب غير مسند في النظام — إقرار استلام من الكاشير" : "المندوب لم يؤكد التحصيل بالتطبيق — إقرار مباشر من الكاشير") : "تحصيل المندوب مؤكد"}</small></div><label>حصة المطعم<input type="number" min="0.01" max="${Number(row.restaurant_cash_due_from_rider)}" step="0.01" value="${Number(row.restaurant_cash_due_from_rider).toFixed(2)}" ${row.mode === "direct" ? "readonly" : ""}></label><button type="button" class="cash_custody_button" data-handoff-order="${Number(row.order_id)}" data-mode="${row.mode}">${row.mode === "direct" ? "استلام مباشر" : "استلام"}</button></div>`).join("")}</div></section>`;
   document.body.appendChild(overlay);
   overlay.querySelector("#closeRiderCashHandoff").onclick = () => overlay.remove();
   overlay.addEventListener("click", (event) => { if (event.target === overlay) overlay.remove(); });
@@ -2438,7 +2433,7 @@ function showRiderOrdersPopup(riderName, orderNumbers) {
           ${orderNumbers
             .map(
               (num) => `
-            <div style="background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; padding: 8px; text-align: center; color: #fff; font-weight: 700;">#${escapeOrderText(num)}</div>
+            <div style="background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; padding: 8px; text-align: center; color: #fff; font-weight: 700;">#${escapeOrderText(displayOrderNumber(num))}</div>
           `,
             )
             .join("")}
@@ -2901,7 +2896,7 @@ function renderOnlineOrders() {
       <div class="card_header">
         <span class="order_status ${statusObj.cls}">${statusObj.label}</span>
         <div style="display:flex; flex-direction:column; align-items:flex-end;">
-          <span class="order_id" style="margin-bottom:2px;">طلب #${displayOrderNumber(order.order_number, order.id)}</span>
+          <span class="order_id" style="margin-bottom:2px;">طلب #${escapeOrderText(displayOrderNumber(order.order_number, order.id))}</span>
           <span style="font-size:11px; opacity:0.7;">${timeStr}</span>
           ${updatedTimeStr}
         </div>
@@ -3885,7 +3880,7 @@ function renderAllOrders() {
           <div style="display:flex; align-items:center; gap:8px;">
             ${badgeHtml}
             ${!order.is_printed ? `<span style="font-size:10px; padding:2px 6px; background:rgba(228,4,17,0.15); color:#ff6b6b; border:1px solid rgba(228,4,17,0.3); border-radius:4px; font-weight:bold;">غير مطبوع</span>` : ""}
-            <span style="font-size:14px; font-weight:800; color:var(--color-primary);">#${displayOrderNumber(order.order_number, order.id)}</span>
+            <span style="font-size:14px; font-weight:800; color:var(--color-primary);">#${escapeOrderText(displayOrderNumber(order.order_number, order.id))}</span>
             <span style="font-size:11px; padding:2px 6px; background:rgba(255,255,255,0.05); border-radius:4px; color:var(--color-subtext);">${typeLabel}</span>
           </div>
           <div style="display:flex; flex-direction:column; align-items:flex-end;">
@@ -4407,7 +4402,7 @@ function openOrderDetails(orderId, source) {
       
       <div class="order_detail_scroll" style="padding:32px; overflow-y:auto; scrollbar-gutter:stable;">
         <div class="order_detail_heading" style="text-align:center; margin-bottom:24px; border-bottom:1px solid rgba(201,168,76,0.2); padding-bottom:16px;">
-          <h2 style="color:var(--color-primary); margin-bottom:8px;">تفاصيل الطلب #${displayOrderNumber(order.order_number, order.id)}</h2>
+          <h2 style="color:var(--color-primary); margin-bottom:8px;">تفاصيل الطلب #${escapeOrderText(displayOrderNumber(order.order_number, order.id))}</h2>
           <span class="order_status ${statusObj.cls}">${statusObj.label}</span>
           <div class="order_detail_timeline" style="display:flex; justify-content:center; gap:20px; margin-top:12px; font-size:12px;">
             <div style="color:var(--color-subtext);">
@@ -5099,7 +5094,7 @@ function renderEditOrderModal() {
       <div class="edit_order_modal_header">
         <div class="edit_order_modal_heading">
           <img src="/assets/توب شيف 1@2x.png" alt="" />
-          <div><span>نقطة البيع</span><h2>تعديل الطلب #${displayOrderNumber(editModalState.originalOrder.order_number, editModalState.originalOrder.id)}</h2></div>
+          <div><span>نقطة البيع</span><h2>تعديل الطلب #${escapeOrderText(displayOrderNumber(editModalState.originalOrder.order_number, editModalState.originalOrder.id))}</h2></div>
         </div>
         <button type="button" class="edit_order_modal_close" onclick="document.getElementById('edit_order_modal_overlay').remove()" aria-label="إغلاق نافذة التعديل">&times;</button>
       </div>

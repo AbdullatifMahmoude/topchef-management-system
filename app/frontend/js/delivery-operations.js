@@ -65,7 +65,7 @@
       const late = order.age_minutes >= 35;
       const onRoad = order.status === "out_for_delivery";
       return `<div class="delivery_order_card ${late ? "is_late" : ""}">
-        <div class="delivery_order_top"><div><strong>#${esc(order.order_number)}</strong><span>${esc(order.customer_name)} • ${esc(order.customer_phone || "بدون هاتف")}</span></div><b class="delivery_status ${onRoad ? "on_road" : "confirmed"}">${statusLabel(order.status)}</b></div>
+        <div class="delivery_order_top"><div><strong>#${esc(displayOrderNumber(order.order_number, order.id))}</strong><span>${esc(order.customer_name)} • ${esc(order.customer_phone || "بدون هاتف")}</span></div><b class="delivery_status ${onRoad ? "on_road" : "confirmed"}">${statusLabel(order.status)}</b></div>
         <p class="delivery_address">${esc(order.customer_address || "العنوان غير مسجل")}</p>
         <div class="delivery_order_meta"><span>${money(order.total_amount)}</span><span>${paymentLabel(order.payment_method)}</span><span class="${late ? "late" : ""}">منذ ${Number(order.age_minutes).toLocaleString("ar-EG")} دقيقة</span></div>
         <div class="delivery_order_actions">

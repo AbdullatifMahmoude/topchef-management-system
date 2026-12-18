@@ -14,12 +14,6 @@
 
   const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
 
-  function displayOrderNumber(orderNumber, fallback = "---") {
-    const value = orderNumber ?? fallback;
-    const text = String(value);
-    return text.includes("-") ? text.split("-").pop() : text;
-  }
-
   let productCache = {};
 
   async function loadDashboardStats() {
@@ -105,7 +99,7 @@
 
       return `
         <tr>
-          <td style="font-weight:bold; color:var(--color-primary);">#${displayOrderNumber(order.order_number, order.id)}</td>
+          <td style="font-weight:bold; color:var(--color-primary);">#${escapeHtml(displayOrderNumber(order.order_number, order.id))}</td>
           <td>${order.customer_name || "عميل نقدي"}</td>
           <td style="font-size:12px; max-width:300px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${itemsSummary}</td>
           <td style="font-weight:bold;">${totalAmount} ج.م</td>

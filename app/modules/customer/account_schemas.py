@@ -3,9 +3,10 @@ from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.modules.customer.schemas import CustomerAddressResponse
+from app.modules.orders.order_numbers import display_order_number
 from app.modules.orders.schemas import OrderResponse
 
 
@@ -90,6 +91,15 @@ class CustomerNotificationResponse(BaseModel):
     message: str
     is_read: bool
     created_at: datetime
+
+    @field_validator("message")
+    @classmethod
+    def format_order_reference(cls, message: str) -> str:
+        prefix = "طلب #"
+        number, separator, body = message.partition(":")
+        if separator and number.startswith(prefix):
+            return f"{prefix}{display_order_number(number[len(prefix):])}{separator}{body}"
+        return message
 
 class CustomerNotificationsResponse(BaseModel):
     notifications: list[CustomerNotificationResponse]

@@ -26,6 +26,11 @@ The customer menu is deployed from the sibling [menu project](../menu/README.md)
 The menu owns the customer pages. This system owns the catalog APIs
 (`/menu/categories` and `/menu/products`), orders, pricing, and customer accounts.
 
+Order numbers are displayed without the terminal prefix. The ordering browser
+keeps its own device ID, and the API uses it to allocate a separate daily counter.
+`TERMINAL_ID` remains the fallback for clients that omit a device ID. Apply
+`d1222orderdevice` before publishing the API that accepts browser device IDs.
+
 The backend serves as the single source of truth for an expanding omnichannel restaurant infrastructure:
 
 ```

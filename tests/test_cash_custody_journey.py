@@ -1388,6 +1388,8 @@ async def test_cashier_shifts_can_overlap_and_new_shift_ignores_pending_signoffs
 
 @pytest.mark.asyncio
 async def test_cashier_retry_recovers_same_order_after_day_changes_and_rejects_mismatch(cash_db, monkeypatch):
+    from uuid import uuid4
+
     from app.core.exceptions import IdempotencyError
     from app.modules.orders.models import CashierOrderAttempt
 
@@ -1408,13 +1410,18 @@ async def test_cashier_retry_recovers_same_order_after_day_changes_and_rejects_m
     monkeypatch.setattr("app.modules.orders.service.order_events_manager.emit", AsyncMock())
     service = OrderService(cash_db, pricing_service=pricing, notification_service=AsyncMock())
     payload = OrderCreate(source=OrderSource.CASHIER, order_type=OrderType.TAKEAWAY,
-                          payment_method=PaymentMethod.CASH, idempotency_key="retry-after-response-lost",
+                          payment_method=PaymentMethod.CASH, idempotency_key="retry-after-response-lost", device_id=uuid4(),
                           items=[OrderItemCreate(product_id=product.id, quantity=1, unit_price=Decimal("85.00"))])
     saved = await service.create_order(payload, cashier.id)
+    another_payload = payload.model_copy(update={"device_id": uuid4(), "idempotency_key": "second-ordering-device"})
+    other_device = await service.create_order(another_payload, cashier.id)
+    assert other_device.id != saved.id and other_device.order_number != saved.order_number
+    assert other_device.order_number.endswith("-0001") and saved.order_number.endswith("-0001")
     await cash_db.commit()
     monkeypatch.setattr("app.modules.orders.service.is_weekly_holiday", lambda _: True)
     retry = await service.create_order(payload, cashier.id)
     assert retry.id == saved.id
+    assert (await service.create_order(payload.model_copy(update={"device_id": uuid4()}), cashier.id)).id == saved.id
     assert (await cash_db.scalar(select(CashierOrderAttempt).where(CashierOrderAttempt.key == payload.idempotency_key))).order_id == saved.id
     altered = payload.model_copy(update={"payment_method": PaymentMethod.WALLET})
     with pytest.raises(IdempotencyError):

@@ -85,7 +85,7 @@
       selected = { ...item, ...preview };
       for (const part of preview.allocations) {
         const li = document.createElement("li");
-        li.textContent = `طلب ${part.order_number || part.order_id} · توريد ${money(part.paid_piastres)} · باقي ${money(part.remaining_piastres)}`;
+        li.textContent = `طلب ${displayOrderNumber(part.order_number, part.order_id)} · توريد ${money(part.paid_piastres)} · باقي ${money(part.remaining_piastres)}`;
         allocation.append(li);
       }
       feedback.textContent = "";

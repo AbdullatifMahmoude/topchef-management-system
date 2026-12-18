@@ -31,14 +31,14 @@ class RecordingSession:
 async def test_registered_customer_receives_private_order_notification():
     db = RecordingSession()
     queued = await AccountOrderNotifications(db).enqueue(
-        {"id": 12, "customer_id": 7, "order_number": "0042", "order_status": "confirmed"},
+        {"id": 12, "customer_id": 7, "order_number": "T1-0042", "order_status": "confirmed"},
         "status_changed",
     )
     assert queued is True
     assert len(db.added) == 1
     assert db.added[0].customer_id == 7
     assert db.added[0].order_id == 12
-    assert "0042" in db.added[0].message
+    assert db.added[0].message.startswith("طلب #0042:")
 
 
 @pytest.mark.asyncio

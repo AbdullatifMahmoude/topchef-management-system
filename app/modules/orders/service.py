@@ -144,7 +144,7 @@ class OrderService:
             if order_data.source == OrderSource.CASHIER and order_data.idempotency_key:
                 if not current_user_id:
                     raise ValidationError("إنشاء طلب الكاشير يتطلب حساب كاشير أو أدمن")
-                canonical = order_data.model_dump(mode="json", exclude={"idempotency_key"})
+                canonical = order_data.model_dump(mode="json", exclude={"idempotency_key", "device_id"})
                 digest = hashlib.sha256(json.dumps(canonical, sort_keys=True, ensure_ascii=False,
                                                    separators=(",", ":")).encode()).hexdigest()
                 dialect = self.db.get_bind().dialect.name
@@ -331,8 +331,8 @@ class OrderService:
             
             # 3. Create Order Object
             order_business_date = getattr(order_data, "order_date", None) or self.repository.get_business_date()
-            next_number = await self.repository.get_next_order_number(order_business_date)
-            order_dict = order_data.model_dump(exclude={'items', 'offer_code', 'source', 'customer_address', 'order_number', 'order_date', 'manual_discount_type', 'manual_discount_value', 'discount_reason', 'loyalty_rule_id', 'loyalty_expected_points', 'loyalty_expected_value', 'cash_received', 'digital_payment_verified'})
+            next_number = await self.repository.get_next_order_number(order_business_date, device_id=order_data.device_id)
+            order_dict = order_data.model_dump(exclude={'items', 'offer_code', 'source', 'customer_address', 'order_number', 'order_date', 'device_id', 'manual_discount_type', 'manual_discount_value', 'discount_reason', 'loyalty_rule_id', 'loyalty_expected_points', 'loyalty_expected_value', 'cash_received', 'digital_payment_verified'})
             order_dict["guest_address"] = guest_address
             order = models.Order(**order_dict)
             if order_data.digital_payment_verified:
@@ -340,7 +340,7 @@ class OrderService:
                 order.digital_payment_verified_by_user_id = current_user_id
             
             # 4. Fill calculated financials and metadata
-            order.order_number = getattr(order_data, 'order_number', None) or next_number
+            order.order_number = next_number if order_data.device_id else order_data.order_number or next_number
             order.order_date = order_business_date
             order.order_source = order_data.source
             order.cash_tracking_enabled = True

@@ -4,6 +4,7 @@ from typing import Any
 from uuid import UUID
 
 from pydantic import (
+    UUID4,
     AliasChoices,
     BaseModel,
     ConfigDict,
@@ -67,6 +68,7 @@ class OrderCreate(OrderBase):
     cash_received: bool = False
     digital_payment_verified: bool = False
     idempotency_key: str | None = None
+    device_id: UUID4 | None = None
     address_id: int | None = None
     customer_address: str | None = None
     delivery_person_id: int | None = None

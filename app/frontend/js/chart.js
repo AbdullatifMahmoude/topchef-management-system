@@ -1,8 +1,3 @@
-function displayOrderNumber(orderNumber, fallback = "---") {
-  const text = String(orderNumber ?? fallback);
-  return text.includes("-") ? text.split("-").pop() : text;
-}
-
 document.addEventListener("DOMContentLoaded", () => {
   const page = document.getElementById("page-reports");
   if (!page) return;
@@ -119,7 +114,7 @@ document.addEventListener("DOMContentLoaded", () => {
     tbody.innerHTML = orders.map((order) => {
       const cancelled = order.status === "cancelled" || String(order.order_type).includes("ملغي");
       const type = String(order.order_type || "—").replace(" (ملغي)", "");
-      return `<tr class="report_order_row" data-report-order-id="${Number(order.id)}" tabindex="0" aria-label="عرض تفاصيل طلب ${escapeHtml(order.order_number)}"><td><button type="button" class="report_order_open" aria-label="عرض تفاصيل طلب ${escapeHtml(order.order_number)}">#${escapeHtml(displayOrderNumber(order.order_number))}</button></td><td>${escapeHtml(type)}</td><td><span class="report_status ${cancelled ? "is_cancelled" : "is_completed"}">${cancelled ? "ملغي" : "مكتمل"}</span></td><td>${escapeHtml(money(order.total_amount))}</td><td>${escapeHtml(dateLabel(order.order_date))}</td><td dir="ltr">${escapeHtml(order.created_at_time || "—")}</td></tr>`;
+      return `<tr class="report_order_row" data-report-order-id="${Number(order.id)}" tabindex="0" aria-label="عرض تفاصيل طلب ${escapeHtml(displayOrderNumber(order.order_number, order.id))}"><td><button type="button" class="report_order_open" aria-label="عرض تفاصيل طلب ${escapeHtml(displayOrderNumber(order.order_number, order.id))}">#${escapeHtml(displayOrderNumber(order.order_number))}</button></td><td>${escapeHtml(type)}</td><td><span class="report_status ${cancelled ? "is_cancelled" : "is_completed"}">${cancelled ? "ملغي" : "مكتمل"}</span></td><td>${escapeHtml(money(order.total_amount))}</td><td>${escapeHtml(dateLabel(order.order_date))}</td><td dir="ltr">${escapeHtml(order.created_at_time || "—")}</td></tr>`;
     }).join("");
   }
 
@@ -160,7 +155,7 @@ document.addEventListener("DOMContentLoaded", () => {
         ["العنوان", address], ["الكاشير", order.creator_name], ["المندوب", order.delivery_person_name],
       ].filter(([, value]) => value != null && value !== "").map(([label, value]) => `<div><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>`).join("");
       const notes = [order.customer_notes && ["ملاحظة العميل", order.customer_notes], order.internal_notes && ["ملاحظة داخلية", order.internal_notes], order.discount_reason && ["سبب الخصم", order.discount_reason], order.applied_offer && ["العرض", order.applied_offer.display_name || order.applied_offer.code]].filter(Boolean).map(([label, value]) => `<p><strong>${escapeHtml(label)}:</strong> ${escapeHtml(value)}</p>`).join("");
-      overlay.querySelector("h2").textContent = `طلب #${order.order_number}`;
+      overlay.querySelector("h2").textContent = `طلب #${displayOrderNumber(order.order_number, order.id)}`;
       overlay.querySelector(".report_order_body").innerHTML = `<p class="report_order_date">${escapeHtml(dateLabel(order.order_date))} • ${escapeHtml(String(order.created_at || "").replace("T", " ").slice(11, 16))}</p><div class="report_order_info">${info}</div><div class="report_order_items"><table><thead><tr><th>الصنف</th><th>الكمية</th><th>سعر الوحدة</th><th>الإجمالي</th></tr></thead><tbody>${items || '<tr><td colspan="4">لا توجد أصناف</td></tr>'}</tbody></table></div><div class="report_order_totals"><div><span>الإجمالي قبل الخصم</span><strong>${money(order.subtotal)}</strong></div><div><span>الخصم</span><strong>${money(order.discount_amount)}</strong></div><div><span>رسوم التوصيل</span><strong>${money(order.delivery_fee)}</strong></div><div><span>إجمالي الطلب</span><strong>${money(order.total_amount)}</strong></div><div class="report_order_grand"><span>حصة المطعم في التقرير</span><strong>${money(Number(order.total_amount || 0) - (String(order.order_type).toLowerCase() === "delivery" ? Number(order.delivery_fee || 0) : 0))}</strong></div></div>${notes ? `<div class="report_order_notes">${notes}</div>` : ""}`;
       overlay.querySelector(".report_order_body").removeAttribute("role");
       if (order.order_status === "delivered") {

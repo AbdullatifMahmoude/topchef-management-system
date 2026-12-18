@@ -71,10 +71,22 @@ def _set_refresh_cookie(response: Response, value: str) -> None:
                         secure=True, samesite="none", path="/customer-auth")
 
 
-async def current_customer_payload(credentials: HTTPAuthorizationCredentials | None = Depends(bearer)) -> dict:
+async def current_customer_payload(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
     if not credentials:
         raise AuthenticationError("يجب تسجيل الدخول")
-    return decode_customer_access(credentials.credentials)
+    payload = decode_customer_access(credentials.credentials)
+    device_id = await db.scalar(select(models.CustomerDevice.id).where(
+        models.CustomerDevice.id == payload.get("device_id"),
+        models.CustomerDevice.customer_id == payload["customer_id"],
+        models.CustomerDevice.revoked_at.is_(None),
+        models.CustomerDevice.expires_at > datetime.now(UTC).replace(tzinfo=None),
+    ))
+    if device_id is None:
+        raise AuthenticationError("انتهت جلسة الجهاز")
+    return payload
 
 
 @router.get("/availability", response_model=CustomerAccountAvailability)

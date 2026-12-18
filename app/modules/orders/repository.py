@@ -1,6 +1,8 @@
 from datetime import UTC, date, datetime, timedelta, timezone
+from hashlib import sha256
+from uuid import UUID
 
-from sqlalchemy import and_, case, desc, func, or_, select
+from sqlalchemy import Integer, and_, case, cast, desc, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -227,39 +229,33 @@ class OrderRepository:
         result = await self.db.execute(query.order_by(desc(models.Order.created_at)))
         return result.scalars().all()
 
-    async def get_next_order_number(self, business_date: date | None = None) -> str:
+    async def get_next_order_number(self, business_date: date | None = None, *, device_id: UUID | None = None) -> str:
         """Atomically increment the per-terminal, per-business-day counter."""
-        from sqlalchemy.dialects.postgresql import insert as pg_insert
-
         from app.core.config import settings
-        from app.core.exceptions import ValidationError
-        
-        business_date = business_date or self.get_business_date()
-        prefix = settings.TERMINAL_ID
-        
-        bind = self.db.bind
-        if bind is not None and bind.dialect.name == "sqlite":
-            count_query = select(func.count()).select_from(models.Order).where(
-                models.Order.order_date == business_date,
-                models.Order.is_deleted == False
-            )
-            current_count = await self.db.scalar(count_query) or 0
-            return f"{prefix}-{current_count + 1:04d}"
 
-        try:
-            statement = pg_insert(models.DailyOrderCounter).values(
-                business_date=business_date,
-                terminal_id=prefix,
-                last_value=1,
+        business_date = business_date or self.get_business_date()
+        prefix = sha256(device_id.bytes).hexdigest()[:32] if device_id else settings.TERMINAL_ID
+        counter = models.DailyOrderCounter
+        if self.db.get_bind().dialect.name == "sqlite":
+            from sqlalchemy.dialects.sqlite import insert
+
+            # Seed a bucket from its own legacy orders, including soft-deleted numbers.
+            digits = cast(func.substr(models.Order.order_number, len(prefix) + 2), Integer)
+            seed = select(literal(business_date), literal(prefix), func.coalesce(func.max(digits), 0) + 1).where(
+                models.Order.order_date == business_date,
+                func.substr(models.Order.order_number, 1, len(prefix) + 1) == f"{prefix}-",
             )
-            statement = statement.on_conflict_do_update(
-                index_elements=["business_date", "terminal_id"],
-                set_={"last_value": models.DailyOrderCounter.last_value + 1},
-            ).returning(models.DailyOrderCounter.last_value)
-            counter = (await self.db.execute(statement)).scalar_one()
-            return f"{prefix}-{counter:04d}"
-        except Exception as exc:
-            raise ValidationError("Failed to generate order number") from exc
+            statement = insert(counter).from_select(["business_date", "terminal_id", "last_value"], seed)
+        else:
+            from sqlalchemy.dialects.postgresql import insert
+
+            statement = insert(counter).values(business_date=business_date, terminal_id=prefix, last_value=1)
+        statement = statement.on_conflict_do_update(
+            index_elements=["business_date", "terminal_id"],
+            set_={"last_value": counter.last_value + 1},
+        ).returning(counter.last_value)
+        sequence_number = (await self.db.execute(statement)).scalar_one()
+        return f"{prefix}-{sequence_number:04d}"
 
     async def save_in_transaction(self, order: models.Order) -> models.Order:
         """Adds to session without explicit commit (delegates to context manager)."""

@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.customer.loyalty import customer_points_balance, points_month_bounds
 from app.modules.customer.models import CustomerNotification, CustomerPointLedger
+from app.modules.orders.order_numbers import display_order_number
 
 
 class OrderNotificationPort(Protocol):
@@ -37,7 +38,7 @@ class AccountOrderNotifications:
         title, message = ("تم تعديل طلبك", "اتعدلت تفاصيل طلبك. تقدر تراجعها من سجل الطلبات.") if event_type == "updated" else labels.get(
             status, ("تحديث على طلبك", "حالة طلبك اتحدثت."),
         )
-        order_number = order.get("order_number") or order.get("id")
+        order_number = display_order_number(order.get("order_number") or order["id"])
         event_key = f"order:{order['id']}:{event_type}:{order.get('updated_at') or status}" if event_type == "updated" else f"order:{order['id']}:{event_type}:{status}"
         exists = await self.db.scalar(select(CustomerNotification.id).where(
             CustomerNotification.customer_id == customer_id,

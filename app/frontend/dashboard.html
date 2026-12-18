@@ -857,7 +857,7 @@
           // التحقق من حالة المصادقة (401)
           if (response.status === 401) {
             console.warn("Unauthorized (401). Logging out...");
-            Object.keys(localStorage).filter(key => !key.startsWith("cashier_pending_order:")).forEach(key => localStorage.removeItem(key));
+            Object.keys(localStorage).filter(key => key !== "topchef_order_device_id" && !key.startsWith("cashier_pending_order:")).forEach(key => localStorage.removeItem(key));
             window.location.replace("index.html");
             return new Promise(() => { }); // إيقاف التسلسل
           }
@@ -888,14 +888,15 @@
     <script src="js/product.js?v=20261218-product-images"></script>
     <script src="js/category.js?v=20260820-categories-operations"></script>
     <script src="js/delivery.js?v=20260820-users-operations"></script>
-    <script src="js/delivery-operations.js?v=20261218-optional-delivery"></script>
+    <script src="js/delivery-operations.js?v=20261218-device-order"></script>
     <script src="js/offer.js?v=20261218-offer-quantities"></script>
     <script src="js/shifts.js?v=20261119-shift-cash-difference"></script>
     <script src="js/expenses-admin.js?v=20261026-cash-custody"></script>
     <script src="js/settings.js?v=20261218-settings"></script>
 
-    <script src="js/chart.js?v=20261118-cancel-request-confirm"></script>
-    <script src="js/orders_dashboard.js?v=20261118-cancel-request-confirm"></script>
+    <script src="js/order-reference.js?v=20261218-device-order"></script>
+    <script src="js/chart.js?v=20261218-device-order"></script>
+    <script src="js/orders_dashboard.js?v=20261218-device-order"></script>
     <script src="js/admin.js?v=20260916-stable-dates"></script>
     <script>
       // ===== عرض اسم المستخدم =====
@@ -933,7 +934,7 @@
         } catch (err) {
           console.warn("Logout error:", err);
         } finally {
-          Object.keys(localStorage).filter(key => !key.startsWith("cashier_pending_order:")).forEach(key => localStorage.removeItem(key));
+          Object.keys(localStorage).filter(key => key !== "topchef_order_device_id" && !key.startsWith("cashier_pending_order:")).forEach(key => localStorage.removeItem(key));
           window.location.replace("index.html");
         }
       });

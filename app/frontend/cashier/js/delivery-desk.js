@@ -47,7 +47,7 @@
 
     const row = document.createElement('article');
     row.className = 'delivery-desk-order';
-    row.innerHTML = `<strong>${escapeOrderText(order.order_number)} — ${escapeOrderText(order.customer_name || 'عميل')}</strong>
+    row.innerHTML = `<strong>${escapeOrderText(displayOrderNumber(order.order_number, order.id))} — ${escapeOrderText(order.customer_name || 'عميل')}</strong>
       <p>${status}${order.delivery_person_id ? ` · ${escapeOrderText(order.full_name || order.username || 'كابتن')}` : ''}</p>
       ${order.reason ? `<p>سبب التعذّر: ${escapeOrderText(order.reason)}</p>` : ''}`;
     for (const action of buttons) {
@@ -96,7 +96,7 @@
     fee.required = !fee.disabled;
     fee.value = order.delivery_fee ?? 0;
     selected = { order, action };
-    el('selection').textContent = `${actions[action]} للطلب ${order.order_number}`;
+    el('selection').textContent = `${actions[action]} للطلب ${displayOrderNumber(order.order_number, order.id)}`;
     form.hidden = false;
     captain.focus();
   }
@@ -122,12 +122,12 @@
       const orderPath = `/orders/${order.id}`;
       if (['assign', 'reassign', 'retry'].includes(action)) return chooseCaptain(order, action);
       if (action === 'return') {
-        if (!await showCustomActionConfirm(`هل استلمت الأوردر ${order.order_number} فعليًا من الكابتن؟`)) return;
+        if (!await showCustomActionConfirm(`هل استلمت الأوردر ${displayOrderNumber(order.order_number, order.id)} فعليًا من الكابتن؟`)) return;
         await request(`${deskPath}/${order.id}/return`, 'POST', { attempt: order.delivery_attempt });
         return 'تم تأكيد استلام المرتجع';
       }
       if (action === 'cancel') {
-        if (!await showCustomActionConfirm(`إرسال طلب إلغاء للأوردر ${order.order_number}؟`)) return;
+        if (!await showCustomActionConfirm(`إرسال طلب إلغاء للأوردر ${displayOrderNumber(order.order_number, order.id)}؟`)) return;
         await request(`${orderPath}/cancellation-request`, 'POST', { attempt: order.delivery_attempt });
         return 'تم إرسال طلب الإلغاء للمراجعة';
       }
