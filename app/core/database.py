@@ -1,3 +1,5 @@
+from datetime import UTC, datetime
+
 from sqlalchemy import Enum as SA_Enum
 from sqlalchemy import create_engine, event
 from sqlalchemy.engine import make_url
@@ -13,6 +15,17 @@ from sqlalchemy.pool import NullPool
 from app.core.config import settings
 
 Base = declarative_base()
+
+
+def utc_now() -> datetime:
+    """Return a timezone-aware UTC timestamp."""
+    return datetime.now(UTC)
+
+
+def utc_now_naive() -> datetime:
+    """Return a naive UTC timestamp for legacy timezone-naive DateTime columns."""
+    return datetime.now(UTC).replace(tzinfo=None)
+
 
 def DbEnum(enum_cls, **kwargs):
     kwargs.setdefault(
@@ -30,42 +43,6 @@ def DbEnum(enum_cls, **kwargs):
         enum_cls,
         **kwargs
     )
-    def result_processor(self, dialect, coltype):
-        # Bypass SA_Enum.result_processor because it raises LookupError if the DB
-        # value doesn't exactly match the uppercase values in _object_lookup.
-        # SQLite offline DB might return lowercase strings.
-        import sqlalchemy
-        string_processor = sqlalchemy.String().result_processor(dialect, coltype)
-
-        def process(value):
-            if string_processor and value is not None:
-                value = string_processor(value)
-            return self.process_result_value(value, dialect)
-
-        return process
-
-    def process_bind_param(self, value, dialect):
-        if value is None:
-            return None
-        if isinstance(value, self.enum_cls):
-            return value.value.upper()
-        if isinstance(value, str):
-            return value.upper()
-        return value
-
-    def process_result_value(self, value, dialect):
-        if value is None:
-            return None
-        # value comes from DB as uppercase string
-        try:
-            # Since our enums are CaseInsensitiveEnum, this will work
-            return self.enum_cls(value)
-        except (ValueError, AttributeError):
-            # Fallback to direct lowercase lookup if needed
-            try:
-                return self.enum_cls(value.lower())
-            except (ValueError, AttributeError):
-                return value
 
 
 def _is_sqlite_url(url: str) -> bool:

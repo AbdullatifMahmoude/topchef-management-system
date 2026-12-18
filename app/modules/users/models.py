@@ -1,8 +1,14 @@
-from datetime import datetime
+from sqlalchemy import (
+    Boolean,
+    Column,
+    DateTime,
+    Index,
+    Integer,
+    String,
+    UniqueConstraint,
+)
 
-from sqlalchemy import Boolean, Column, DateTime, Index, Integer, String, UniqueConstraint
-
-from app.core.database import Base, DbEnum
+from app.core.database import Base, DbEnum, utc_now_naive
 from app.core.enums import UserRole
 
 
@@ -22,8 +28,8 @@ class User(Base):
     is_deleted = Column(Boolean, nullable=False, default=False)
     delivery_availability = Column(String(8), default="offline", server_default="offline", nullable=False)
     delivery_registration_id = Column(String(64))
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=utc_now_naive, nullable=False)
+    updated_at = Column(DateTime, default=utc_now_naive, onupdate=utc_now_naive, nullable=False)
 
     __table_args__ = (
         Index("ix_users_role", "role"),

@@ -13,7 +13,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import relationship
 
-from app.core.database import Base, DbEnum
+from app.core.database import Base, DbEnum, utc_now_naive
 from app.core.enums import ProductType
 
 
@@ -24,8 +24,8 @@ class Category(Base):
     cat_name = Column(String(255), unique=True, nullable=False)
     is_active = Column(Boolean, nullable=False, default=True,)
     is_deleted = Column(Boolean, nullable=False, default=False)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=utc_now_naive, onupdate=utc_now_naive, nullable=False)
+    created_at = Column(DateTime, default=utc_now_naive, nullable=False)
 
     products = relationship("Product", back_populates="category",cascade="all, delete-orphan")
 
@@ -50,9 +50,9 @@ class Product(Base):
     is_available = Column(Boolean, default=True, nullable=False)
     temporary_unavailable_until = Column(DateTime, nullable=True)
     is_deleted = Column(Boolean, nullable=False, default=False)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
-    updated_at = Column(DateTime, default=datetime.utcnow,
-                       onupdate=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=utc_now_naive, nullable=False)
+    updated_at = Column(DateTime, default=utc_now_naive,
+                       onupdate=utc_now_naive, nullable=False)
 
     category = relationship("Category", back_populates="products")
     variants = relationship("Variant", back_populates="product",cascade="all, delete-orphan")
@@ -81,7 +81,7 @@ class Variant(Base):
     name = Column(String(255), nullable=False)
     price = Column(Numeric(10,2), nullable=False, default=0)
     is_deleted = Column(Boolean, nullable=False, default=False)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=utc_now_naive, onupdate=utc_now_naive, nullable=False)
 
     
     product = relationship("Product", back_populates="variants")
@@ -96,7 +96,7 @@ class ProductChangeLog(Base):
     change_type = Column(String(30), nullable=False)
     old_value = Column(Text, nullable=True)
     new_value = Column(Text, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    created_at = Column(DateTime, default=utc_now_naive, nullable=False, index=True)
 
     product = relationship("Product")
     changed_by = relationship("User")

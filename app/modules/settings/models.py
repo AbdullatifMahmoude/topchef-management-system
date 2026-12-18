@@ -1,8 +1,6 @@
-from datetime import datetime
-
 from sqlalchemy import Boolean, Column, DateTime, String, Text
 
-from app.core.database import Base
+from app.core.database import Base, utc_now_naive
 
 
 class AppSetting(Base):
@@ -13,4 +11,4 @@ class AppSetting(Base):
     value_text = Column(Text, nullable=True)
     description = Column(String(255), nullable=True)
     is_deleted = Column(Boolean, nullable=False, default=False)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=utc_now_naive, onupdate=utc_now_naive, nullable=False)

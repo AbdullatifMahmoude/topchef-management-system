@@ -5,6 +5,7 @@ from app.core.business_calendar import is_weekly_holiday
 from app.core.database import get_db
 from app.core.enums import UserRole
 from app.core.redis import get_redis
+from app.modules.auth.dependencies import get_current_user
 from app.modules.infrastructure.dependencies import require_role
 from app.modules.settings import schemas, service
 
@@ -41,7 +42,8 @@ async def update_payment_settings(update_data: schemas.PaymentSettingsUpdate,
 @router.get("/web-orders", response_model=bool)
 async def get_web_orders_status(
     db: AsyncSession = Depends(get_db),
-    redis = Depends(get_redis)
+    redis = Depends(get_redis),
+    _current_user = Depends(get_current_user),
 ):
     """Check if web orders are currently enabled."""
     if is_weekly_holiday():

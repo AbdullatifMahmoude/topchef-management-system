@@ -2,6 +2,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from app.core.config import settings
 from app.core.logging import logger
 from app.core.security import decode_token
 
@@ -18,7 +19,6 @@ PUBLIC_PATHS = {
     "/pricing/preview",
     "/settings/menu-checkout",
     "/health",
-    "/metrics",
 }
 
 # Paths that allow prefix matching (like WebSockets)
@@ -57,6 +57,14 @@ class AuthMiddleware:
         request = Request(scope, receive)
         method = request.method
 
+        # The bundled frontend also contains a static OpenAPI export.
+        if not settings.docs_enabled and path.rstrip("/").lower() in {
+            "/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json",
+        }:
+            response = JSONResponse(status_code=404, content={"detail": "Not Found"})
+            await response(scope, receive, send)
+            return
+
         if method == "POST" and path in {
             "/internal/delivery-registration/email", "/internal/delivery-registration/account",
         }:
@@ -65,6 +73,12 @@ class AuthMiddleware:
 
         # ─── 1. Public Path Bypass ───
         if path in PUBLIC_PATHS:
+            await self.app(scope, receive, send)
+            return
+
+        if path == "/metrics" and (
+            not settings.is_production or bool(request.headers.get("x-metrics-token"))
+        ):
             await self.app(scope, receive, send)
             return
             
@@ -79,7 +93,7 @@ class AuthMiddleware:
             return
 
         # ─── 2. Static / Media / Frontend Assets Bypass ───
-        if path.startswith(("/static", "/media", "/assets", "/css", "/js", "/cashier")):
+        if path.startswith(("/static", "/media", "/assets", "/css", "/js", "/cashier", "/ui")):
             await self.app(scope, receive, send)
             return
 

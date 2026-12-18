@@ -1,7 +1,7 @@
 import hashlib
 import hmac
 from datetime import UTC, datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
@@ -52,6 +52,21 @@ class Decision(BaseModel):
     outcome: Literal["approved", "rejected"]
 
 
+class RegistrationEmailResponse(BaseModel):
+    status: str
+
+
+class ProvisionAccountResponse(BaseModel):
+    user_id: int
+
+
+class DeliveryProxyResponse(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    items: list[dict[str, Any]] | None = None
+    next_offset: int | None = None
+
+
 def service_key() -> str:
     key = settings.DELIVERY_REGISTRATION_SECRET
     value = key.get_secret_value() if key else ""
@@ -87,7 +102,7 @@ async def rate_limit(redis, email: str) -> None:
         raise AuthenticationServiceUnavailable() from exc
 
 
-@router.post("/internal/delivery-registration/email", dependencies=[Depends(authorize_delivery)], include_in_schema=False)
+@router.post("/internal/delivery-registration/email", response_model=RegistrationEmailResponse, dependencies=[Depends(authorize_delivery)], include_in_schema=False)
 async def send_code(data: RegistrationEmail, redis: Redis):
     email = data.email.lower()
     await rate_limit(redis, email)
@@ -102,7 +117,7 @@ async def send_code(data: RegistrationEmail, redis: Redis):
     return {"status": "sent"}
 
 
-@router.post("/internal/delivery-registration/account", dependencies=[Depends(authorize_delivery)], include_in_schema=False)
+@router.post("/internal/delivery-registration/account", response_model=ProvisionAccountResponse, dependencies=[Depends(authorize_delivery)], include_in_schema=False)
 async def provision_account(data: CaptainAccount, db: Db):
     user = User(
         username=data.email.lower(), full_name=data.full_name, phone=data.phone, role=UserRole.DELIVERY,
@@ -152,7 +167,7 @@ async def delivery_request(method: str, path: str, **kwargs):
     raise HTTPException(502, "تعذّر إكمال الطلب مع تطبيق الدليفري")
 
 
-@router.get("/admin/delivery-registration")
+@router.get("/admin/delivery-registration", response_model=DeliveryProxyResponse, response_model_exclude_unset=True)
 async def pending_registrations(
     actor: Admin, db: Db, offset: Annotated[int, Query(ge=0)] = 0, limit: Annotated[int, Query(ge=1, le=100)] = 25,
 ):
@@ -160,7 +175,7 @@ async def pending_registrations(
     return await delivery_request("GET", "internal/registrations", params={"offset": offset, "limit": limit})
 
 
-@router.post("/admin/delivery-registration/{registration_id}/decision")
+@router.post("/admin/delivery-registration/{registration_id}/decision", response_model=DeliveryProxyResponse, response_model_exclude_unset=True)
 async def decide(registration_id: RegistrationId, data: Decision, actor: Admin, db: Db):
     admin_id = actor.id
     # Auth may have opened a database transaction, while delivery calls back to provision the account.

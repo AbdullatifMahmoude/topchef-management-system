@@ -1,7 +1,9 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
+from app.core.rate_limit import enforce_rate_limit, extract_client_ip
+from app.core.redis import get_redis
 from app.modules.comments import schemas
 from app.modules.comments.service import CommentService
 
@@ -17,12 +19,21 @@ router = APIRouter(prefix="/comments", tags=["Comments"])
 @router.post("/", response_model=schemas.CommentResponse)
 async def create_comment(
     comment_data: schemas.CommentCreate,
-    service: CommentService = Depends(get_comment_service)
+    request: Request,
+    service: CommentService = Depends(get_comment_service),
+    redis=Depends(get_redis),
 ):
     """
     Create a new comment from customer.
     No authentication required.
     """
+    await enforce_rate_limit(
+        redis,
+        bucket="comments_ip",
+        key=extract_client_ip(request),
+        max_requests=10,
+        window_seconds=600,
+    )
     return await service.create_comment(comment_data)
 
 

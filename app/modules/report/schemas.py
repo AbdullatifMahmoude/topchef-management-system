@@ -81,3 +81,11 @@ class YearlyReportResponse(ReportDataMixin):
 class CustomReportResponse(ReportDataMixin):
     start_date: date
     end_date: date
+
+
+class ReportShiftOption(BaseModel):
+    id: int
+    target_date: date
+    start_time: datetime | None = None
+    end_time: datetime | None = None
+    cashier_name: str

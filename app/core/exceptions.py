@@ -74,3 +74,12 @@ class AuthenticationServiceUnavailable(AppExceptions):
             detail="Authentication service is temporarily unavailable",
             error_code="AUTH_SERVICE_UNAVAILABLE",
         )
+
+
+class RateLimitError(AppExceptions):
+    def __init__(self, detail: str = "Too many requests. Please try again later."):
+        super().__init__(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=detail,
+            error_code="RATE_LIMITED",
+        )

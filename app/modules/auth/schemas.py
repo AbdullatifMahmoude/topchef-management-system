@@ -23,3 +23,7 @@ class TokenPayload(BaseModel):
     user_id: int
     role: str
     exp: int | None = None
+
+
+class MessageResponse(BaseModel):
+    message: str

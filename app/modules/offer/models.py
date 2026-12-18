@@ -16,7 +16,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import relationship
 
-from app.core.database import Base, DbEnum
+from app.core.database import Base, DbEnum, utc_now_naive
 from app.core.enums import DiscountType
 
 offer_products = Table(
@@ -48,8 +48,8 @@ class Offer(Base):
     current_usage = Column(Integer, nullable=False, default=0)
     is_active = Column(Boolean, nullable=False, default=True)
     is_deleted = Column(Boolean, nullable=False, default=False)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
-    valid_from = Column(DateTime, nullable=False, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=utc_now_naive, onupdate=utc_now_naive, nullable=False)
+    valid_from = Column(DateTime, nullable=False, default=utc_now_naive)
     valid_to = Column(DateTime, nullable=False)
     # NOTE: Version column kept for potential future optimistic locking
     # Currently using pessimistic locking (SELECT FOR UPDATE) in apply_offer()
@@ -101,7 +101,7 @@ class OfferUsage(Base):
     customer_phone = Column(String(255), nullable=True, index=True)
     cashier_id = Column(Integer, nullable=True, index=True)
     order_id = Column(Integer, nullable=True) 
-    applied_at = Column(DateTime, default=datetime.utcnow)
+    applied_at = Column(DateTime, default=utc_now_naive)
     discount_amount = Column(Numeric(10, 2), nullable=False)
 
     offer = relationship("Offer", back_populates="usages")

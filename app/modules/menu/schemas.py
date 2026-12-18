@@ -83,9 +83,32 @@ class UpdateCategory(BaseModel):
 #     name: Optional[str] = None
 #     price: Optional[Decimal] = Field(None, max_digits=10, decimal_places=2)
 
-# class ResponseAddon(CreateAddon):
-#     id: int
-#     model_config = ConfigDict(from_attributes=True)
+class ProductSalesMetric(BaseModel):
+    product_id: int
+    units_sold: int
+    sales: float
+
+
+class ProductChangeLogEntry(BaseModel):
+    id: int
+    product_id: int
+    product_name: str
+    change_type: str
+    old_value: str | None = None
+    new_value: str | None = None
+    changed_by: str
+    created_at: str
+
+
+class ProductOperationsResponse(BaseModel):
+    period_days: int
+    sales: list[ProductSalesMetric]
+    changes: list[ProductChangeLogEntry]
+
+
+class PopularProductResponse(BaseModel):
+    product_id: int
+    units_sold: int
     
     
 

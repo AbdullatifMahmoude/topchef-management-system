@@ -31,6 +31,13 @@ class InMemoryCache:
         entry = self._store.get(key)
         return entry[0] if entry else None
 
+    async def ttl(self, key: str) -> int:
+        self._purge_if_expired(key)
+        if key not in self._store:
+            return -2
+        expires_at = self._store[key][1]
+        return -1 if expires_at is None else max(0, round(expires_at - time.time()))
+
     async def set(self, key: str, value: Any, ex: int | None = None, nx: bool = False) -> bool:
         if nx and key in self._store:
             self._purge_if_expired(key)

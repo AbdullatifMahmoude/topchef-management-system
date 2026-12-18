@@ -116,7 +116,7 @@ async def list_products(
     return await products_service.list_products(only_active=only_active)
 
 
-@router.get("/products/operations")
+@router.get("/products/operations", response_model=schemas.ProductOperationsResponse)
 async def get_products_operations(
     db: AsyncSession = Depends(get_db),
     _current_user=Depends(require_capability(Capability.MANAGE_MENU)),
@@ -159,7 +159,7 @@ async def get_products_operations(
     }
 
 
-@router.get("/products/popular")
+@router.get("/products/popular", response_model=list[schemas.PopularProductResponse])
 async def get_popular_products(
     limit: int = 8,
     db: AsyncSession = Depends(get_db),

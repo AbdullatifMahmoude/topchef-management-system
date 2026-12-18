@@ -12,8 +12,8 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.enums import OrderStatus, OrderType, PaymentMethod, UserRole
 from app.core.exceptions import AuthorizationError
-from app.modules.infrastructure.dependencies import require_role
 from app.modules.infrastructure.delivery import require_delivery_app
+from app.modules.infrastructure.dependencies import require_role
 from app.modules.orders.models import Order
 from app.modules.shifts.cash_custody import (
     active_shift,
@@ -51,6 +51,46 @@ class RemittanceDecision(BaseModel):
     version: Version
     action: Literal["confirm", "return"]
     counted_piastres: Annotated[int, Field(strict=True, ge=0, le=999_999_999_999)]
+
+
+class RemittanceResponse(BaseModel):
+    id: int
+    rider_id: int
+    amount_piastres: int
+    counted_piastres: int | None = None
+    status: str
+    version: int
+
+
+class OutstandingOrderItem(BaseModel):
+    order_id: int
+    order_number: str | None = None
+    balance_piastres: int
+
+
+class RemittanceAllocationItem(OutstandingOrderItem):
+    paid_piastres: int
+    remaining_piastres: int
+
+
+class RemittanceSummaryResponse(BaseModel):
+    balance_piastres: int
+    orders: list[OutstandingOrderItem]
+    requests: list[RemittanceResponse]
+
+
+class RemittanceQueueItem(RemittanceResponse):
+    rider_name: str
+
+
+class RemittanceQueueResponse(BaseModel):
+    delivery_app_enabled: bool
+    requests: list[RemittanceQueueItem]
+    next_offset: int | None = None
+
+
+class RemittancePreviewResponse(RemittanceResponse):
+    allocations: list[RemittanceAllocationItem]
 
 
 def request_payload(row: RiderRemittance) -> dict:
@@ -131,7 +171,7 @@ async def get_request(
     return row
 
 
-@router.get("/delivery/finances/summary", dependencies=[Depends(require_delivery_app)])
+@router.get("/delivery/finances/summary", response_model=RemittanceSummaryResponse, dependencies=[Depends(require_delivery_app)])
 async def summary(captain: Captain, db: Db):
     await ensure_active(db, captain)
     orders = await outstanding(db, captain.id)
@@ -144,7 +184,7 @@ async def summary(captain: Captain, db: Db):
     }
 
 
-@router.post("/delivery/remittances", status_code=201, dependencies=[Depends(require_delivery_app)])
+@router.post("/delivery/remittances", response_model=RemittanceResponse, status_code=201, dependencies=[Depends(require_delivery_app)])
 async def submit(data: RemittanceCreate, captain: Captain, db: Db):
     await ensure_active(db, captain)
     key = str(data.request_key)
@@ -170,7 +210,7 @@ async def submit(data: RemittanceCreate, captain: Captain, db: Db):
     return request_payload(row)
 
 
-@router.patch("/delivery/remittances/{request_id}", dependencies=[Depends(require_delivery_app)])
+@router.patch("/delivery/remittances/{request_id}", response_model=RemittanceResponse, dependencies=[Depends(require_delivery_app)])
 async def edit(request_id: int, data: RemittanceEdit, captain: Captain, db: Db):
     await ensure_active(db, captain)
     row = await get_request(db, request_id, rider_id=captain.id, lock=True)
@@ -188,7 +228,7 @@ async def edit(request_id: int, data: RemittanceEdit, captain: Captain, db: Db):
     return request_payload(row)
 
 
-@router.get("/shifts/cash/remittances")
+@router.get("/shifts/cash/remittances", response_model=RemittanceQueueResponse)
 async def queue(cashier: Cashier, db: Db, offset: Annotated[int, Query(ge=0)] = 0):
     await ensure_active(db, cashier)
     page_size = 25
@@ -202,7 +242,7 @@ async def queue(cashier: Cashier, db: Db, offset: Annotated[int, Query(ge=0)] = 
     }
 
 
-@router.get("/shifts/cash/remittances/{request_id}/preview")
+@router.get("/shifts/cash/remittances/{request_id}/preview", response_model=RemittancePreviewResponse)
 async def preview(request_id: int, cashier: Cashier, db: Db):
     await ensure_active(db, cashier)
     row = await get_request(db, request_id)
@@ -211,7 +251,7 @@ async def preview(request_id: int, cashier: Cashier, db: Db):
     return {**request_payload(row), "allocations": allocate(await outstanding(db, row.rider_id), row.amount_piastres)}
 
 
-@router.post("/shifts/cash/remittances/{request_id}/decision")
+@router.post("/shifts/cash/remittances/{request_id}/decision", response_model=RemittanceResponse)
 async def decide(request_id: int, data: RemittanceDecision, cashier: Cashier, db: Db):
     await ensure_active(db, cashier)
     row = await get_request(db, request_id, lock=True)

@@ -46,7 +46,12 @@ async def get_current_user(
         try:
             cached_user = await redis.get(cache_key)
             if cached_user:
-                return UserResponse.model_validate_json(cached_user)
+                user_obj = UserResponse.model_validate_json(cached_user)
+                if not user_obj.is_active:
+                    raise AuthenticationError("Account has been deactivated")
+                return user_obj
+        except AuthenticationError:
+            raise
         except Exception as e:  # noqa: BLE001
             logger.warning(f"Error reading from Redis cache: {e}")
 

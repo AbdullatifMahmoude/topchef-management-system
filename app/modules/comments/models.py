@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import Boolean, Column, DateTime, Index, Integer, String, Text
 
-from app.core.database import Base
+from app.core.database import Base, utc_now_naive
 
 
 class Comment(Base):
@@ -13,7 +13,7 @@ class Comment(Base):
     stars = Column(Integer, nullable=False)  # 1-5
     comment_text = Column(Text, nullable=False)
     is_deleted = Column(Boolean, nullable=False, default=False)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=utc_now_naive, onupdate=utc_now_naive, nullable=False)
     created_at = Column(
         DateTime, 
         default=lambda: datetime.now(timezone(timedelta(hours=3))).replace(tzinfo=None),

@@ -1,7 +1,7 @@
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.exceptions import AppExceptions
 from app.core.logging import logger
@@ -40,12 +40,34 @@ def register_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(HTTPException, http_exception_handler)
 
 
-class ErrorHandlerMiddleware(BaseHTTPMiddleware):
-    """Last-resort boundary for unexpected failures; known errors use handlers above."""
+class ErrorHandlerMiddleware:
+    """Pure ASGI last-resort boundary for unexpected HTTP failures.
 
-    async def dispatch(self, request: Request, call_next):
+    Avoids BaseHTTPMiddleware so WebSocket upgrades remain unaffected and
+    outer SecurityHeadersMiddleware always decorates 500 responses.
+    """
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        response_started = False
+
+        async def track_send(message: Message):
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
+
         try:
-            return await call_next(request)
-        except Exception:  # noqa: BLE001 - this is the process-level error boundary
+            await self.app(scope, receive, track_send)
+        except Exception:  # noqa: BLE001 - process-level error boundary
+            request = Request(scope, receive)
             logger.exception("Unhandled exception path=%s method=%s", request.url.path, request.method)
-            return _error_response(request, 500, "Internal server error", "INTERNAL_ERROR")
+            if not response_started:
+                response = _error_response(request, 500, "Internal server error", "INTERNAL_ERROR")
+                await response(scope, receive, send)

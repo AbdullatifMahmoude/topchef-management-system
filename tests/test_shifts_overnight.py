@@ -218,9 +218,9 @@ async def test_closed_cashier_shift_is_not_reopened_for_new_float():
 
 @pytest.mark.asyncio
 async def test_admin_close_shift_endpoint():
+    from app.core.enums import UserRole
     from app.modules.shifts.router import AdminForceCloseShift, admin_close_shift
     from app.modules.users.models import User
-    from app.core.enums import UserRole
 
     admin = User(id=1, username="admin", role=UserRole.ADMIN)
     shift = SimpleNamespace(
@@ -242,14 +242,14 @@ async def test_admin_close_shift_endpoint():
 
 @pytest.mark.asyncio
 async def test_admin_close_rejected_for_cashier():
+    from app.core.enums import UserRole
     from app.core.exceptions import AuthorizationError
     from app.modules.shifts.router import AdminForceCloseShift, admin_close_shift
     from app.modules.users.models import User
-    from app.core.enums import UserRole
 
     cashier = User(id=2, username="c", role=UserRole.CASHIER)
     db = AsyncMock()
     with pytest.raises(AuthorizationError):
-        await admin_close_shift(shift_id=5, payload=AdminForceCloseShift(actual_closing_cash=Decimal("1")),
+        await admin_close_shift(shift_id=5, payload=AdminForceCloseShift(actual_closing_cash=Decimal(1)),
                                 db=db, current_user=cashier, redis=None)
     db.commit.assert_not_awaited()

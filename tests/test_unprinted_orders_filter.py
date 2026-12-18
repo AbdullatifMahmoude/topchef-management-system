@@ -8,10 +8,10 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.core.business_calendar import get_current_business_date
 from app.core.database import Base
 from app.core.enums import OrderSource, OrderType, PaymentMethod, UserRole
-from app.modules.orders import models, schemas
+from app.modules.orders import models
 from app.modules.orders.repository import OrderRepository
-from app.modules.orders.service import OrderService
 from app.modules.orders.router import mark_order_printed
+from app.modules.orders.service import OrderService
 
 
 @pytest.mark.asyncio

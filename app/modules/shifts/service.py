@@ -209,7 +209,7 @@ class ShiftsService:
                 return None
             if dt.tzinfo is not None:
                 return dt.astimezone(timezone(timedelta(hours=3))).replace(tzinfo=None)
-            # CashierShift timestamps are written with datetime.utcnow().
+            # Legacy CashierShift timestamps may be naive UTC.
             return dt + timedelta(hours=3)
 
         now_local = datetime.now(timezone(timedelta(hours=3))).replace(tzinfo=None)

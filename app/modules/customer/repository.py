@@ -69,11 +69,14 @@ class CustomerRepository:
         await self.db.flush()
         return obj
 
-    async def list_customers(self) -> list[models.Customer]:
+    async def list_customers(self, *, limit: int = 100, offset: int = 0) -> list[models.Customer]:
         query = (
             select(models.Customer)
             .where(models.Customer.is_deleted == False)
             .options(self._address_load_option())
+            .order_by(models.Customer.id.desc())
+            .offset(offset)
+            .limit(limit)
         )
         result = await self.db.execute(query)
         return result.scalars().all()

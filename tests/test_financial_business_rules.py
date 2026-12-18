@@ -152,7 +152,7 @@ class FinancialBusinessRuleTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Order.subtotal + hall_service_fee", report_source)
 
     def test_edit_repricing_keeps_existing_offer_and_does_not_redeem_again(self):
-        source = Path("app/modules/orders/service.py").read_text(encoding="utf-8")
+        source = Path("app/modules/orders/editing.py").read_text(encoding="utf-8")
         self.assertIn("offer_code=existing_offer_code", source)
         self.assertIn("redeemed_order_id=order.id if existing_offer_code else None", source)
 

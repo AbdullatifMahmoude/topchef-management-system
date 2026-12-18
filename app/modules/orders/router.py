@@ -3,7 +3,7 @@ import json
 import time
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,7 +18,10 @@ from app.core.exceptions import (
     ValidationError,
 )
 from app.core.logging import logger
+from app.core.rate_limit import enforce_rate_limit, extract_client_ip
+from app.core.redis import get_redis
 from app.core.security import decode_token
+from app.core.token_blacklist import TokenBlacklist
 from app.modules.auth.dependencies import get_current_user, get_optional_user
 from app.modules.auth.repository import AuthRepository
 from app.modules.customer.account_security import decode_customer_access
@@ -68,15 +71,24 @@ def websocket_protocol_token(header: str | None) -> str | None:
 @router.post("/", response_model=schemas.OrderResponse)
 async def create_order(
     order_data: schemas.OrderCreate,
+    request: Request,
     service: OrderService = Depends(get_order_service),
     current_user: Any | None = Depends(get_optional_user),
     customer_credentials: HTTPAuthorizationCredentials | None = Depends(customer_bearer),
+    redis=Depends(get_redis),
 ):
     user_id = current_user.id if current_user else None
-    if order_data.source == OrderSource.CASHIER and (
-        not current_user or current_user.role not in {UserRole.ADMIN, UserRole.CASHIER}
-    ):
+    is_staff = bool(current_user and current_user.role in {UserRole.ADMIN, UserRole.CASHIER})
+    if order_data.source == OrderSource.CASHIER and not is_staff:
         raise AuthorizationError("إنشاء طلب كاشير يتطلب حساب كاشير أو أدمن")
+    if not is_staff:
+        await enforce_rate_limit(
+            redis,
+            bucket="guest_orders_ip",
+            key=extract_client_ip(request),
+            max_requests=20,
+            window_seconds=300,
+        )
     customer_payload = None
     if order_data.loyalty_rule_id:
         if not customer_credentials:
@@ -147,7 +159,7 @@ async def list_cancellation_requests(
     return await service.list_pending_cancellations()
 
 
-@router.patch("/cancellation-requests/{request_id}")
+@router.patch("/cancellation-requests/{request_id}", response_model=schemas.CancellationDecisionResponse)
 async def decide_cancellation_request(
     request_id: int,
     decision: schemas.CancellationDecision,
@@ -163,7 +175,7 @@ async def decide_cancellation_request(
     return {"status": "rejected"}
 
 
-@router.post("/{order_id}/cancellation-request")
+@router.post("/{order_id}/cancellation-request", response_model=schemas.CancellationRequestCreatedResponse)
 async def request_order_cancellation(
     order_id: int,
     data: schemas.DeliveryAttemptAction | None = None,
@@ -184,7 +196,7 @@ async def get_order_detail(
 ):
     return await authorize_cashier_order_access(service, order_id, current_user)
 
-@router.get("/dashboard/stats")
+@router.get("/dashboard/stats", response_model=schemas.DashboardStatsResponse)
 async def get_dashboard_stats(
     service: OrderService = Depends(get_order_service),
     current_user: Any = Depends(get_current_user)
@@ -221,7 +233,7 @@ async def list_dashboard_today_orders(
         "orders": orders,
     }
 
-@router.get("/riders/stats")
+@router.get("/riders/stats", response_model=schemas.RiderStatsResponse)
 async def get_rider_stats(
     db: AsyncSession = Depends(get_db),
     current_user: Any = Depends(get_current_user)
@@ -447,6 +459,11 @@ async def websocket_orders(
     if not payload:
         logger.warning("WebSocket authentication rejected channel=%s", channel)
         await websocket.close(code=4401, reason="Authentication required")
+        return
+    revocation_status = await TokenBlacklist().is_revoked(token)
+    if revocation_status is None or revocation_status:
+        logger.warning("WebSocket token revoked or blacklist unavailable channel=%s", channel)
+        await websocket.close(code=4401, reason="Authentication revoked or unavailable")
         return
     user = await AuthRepository(db).get_user_by_id(payload["user_id"])
     if not user or not user.is_active or user.role.value not in WS_CHANNEL_ROLES[channel]:

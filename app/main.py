@@ -1,27 +1,36 @@
+import hmac
 import os
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
+from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
 from app.core.config import settings
-from app.core.database import engine
+from app.core.database import AsyncSessionLocal, engine
+from app.core.enums import UserRole
 from app.core.events import order_events_manager
 from app.core.leader import global_leader_manager
 from app.core.logfire_setup import configure_logfire
 from app.core.logging import logger
 from app.core.observability import ObservabilityMiddleware, metrics
 from app.core.redis import redis_client
+from app.core.security import decode_token
+from app.core.token_blacklist import TokenBlacklist
 from app.cors import add_cors_middleware
 from app.modules.auth import register_auth
+from app.modules.auth.repository import AuthRepository
 from app.modules.comments import register_comments
 from app.modules.customer import register_customer
 from app.modules.infrastructure.middlewares.auth import AuthMiddleware
 from app.modules.infrastructure.middlewares.error_handler import (
     ErrorHandlerMiddleware,
     register_error_handlers,
+)
+from app.modules.infrastructure.middlewares.security_headers import (
+    SecurityHeadersMiddleware,
 )
 from app.modules.menu import register_menu
 from app.modules.offer import register_offer
@@ -55,34 +64,26 @@ async def lifespan(app: FastAPI):
     logger.info("[NETWORK] Connecting to Redis/Infrastructure...")
     if not redis_client.is_available:
         await redis_client.connect()
-    logger.info("[NETWORK] Infrastructure connected.")
+    logger.info("[NETWORK] Redis status: %s", redis_client.status_label)
+    try:
+        async with AsyncExitStack() as cleanup:
+            cleanup.push_async_callback(redis_client.disconnect)
+            if APP_ROLE in ("api", "all"):
+                await order_events_manager.start()
+                cleanup.push_async_callback(order_events_manager.stop)
+            if APP_ROLE in ("worker", "all"):
+                from app.modules.infrastructure.workers.sync_worker import (
+                    init_global_workers,
+                )
 
-    # 3. Shared Services (WebSockets & Broadcasters)
-    if APP_ROLE in ("api", "all"):
-        logger.info("[NETWORK] Starting API Broadcaster...")
-        await order_events_manager.start()
-        logger.info(f"[NETWORK] API Broadcaster started [PID: {pid}]")
-
-    # 4. Global Worker (Cloud Only)
-    if APP_ROLE in ("worker", "all"):
-        logger.info("[WORKER] Starting Global Workers...")
-        from app.modules.infrastructure.workers.sync_worker import init_global_workers
-        init_global_workers()
-        await global_leader_manager.start()
-        logger.info(f"[WORKER] Global Worker awaiting leadership [PID: {pid}]")
-    
-    logger.info(f"[SUCCESS] Application startup complete [PID: {pid}] [Role: {APP_ROLE}]")
-    _startup_executed = True
-    
-    yield
-    
-    # --- SHUTDOWN ---
-    logger.info(f"[SHUTDOWN] Shutting down application [PID: {pid}]")
-    if APP_ROLE in ("worker", "all"):
-        await global_leader_manager.stop()
-    if APP_ROLE in ("api", "all"):
-        await order_events_manager.stop()
-    await redis_client.disconnect()
+                init_global_workers()
+                await global_leader_manager.start()
+                cleanup.push_async_callback(global_leader_manager.stop)
+            logger.info("[STARTUP] Application ready PID=%s role=%s", pid, APP_ROLE)
+            _startup_executed = True
+            yield
+    finally:
+        _startup_executed = False
 
 
 
@@ -90,6 +91,9 @@ app = FastAPI(
     title=settings.PROJECT_NAME,
     version=settings.VERSION,
     lifespan=lifespan,
+    docs_url="/docs" if settings.docs_enabled else None,
+    redoc_url="/redoc" if settings.docs_enabled else None,
+    openapi_url="/openapi.json" if settings.docs_enabled else None,
 )
 register_error_handlers(app)
 
@@ -123,11 +127,39 @@ async def health_check():
 
 
 @app.get("/metrics", include_in_schema=False)
-async def application_metrics():
+async def application_metrics(request: Request):
+    if settings.is_production:
+        provided_token = request.headers.get("x-metrics-token", "")
+        expected_token = (
+            settings.METRICS_TOKEN.get_secret_value()
+            if settings.METRICS_TOKEN is not None
+            else ""
+        )
+        token_ok = bool(
+            provided_token and expected_token and hmac.compare_digest(provided_token.encode(), expected_token.encode())
+        )
+        if not token_ok:
+            auth_header = request.headers.get("Authorization", "")
+            admin_ok = False
+            if auth_header.startswith("Bearer "):
+                bearer_token = auth_header.split(" ", 1)[1].strip()
+                payload = decode_token(bearer_token)
+                if payload and payload.get("role") == UserRole.ADMIN.value:
+                    revoked = await TokenBlacklist().is_revoked(bearer_token)
+                    if revoked is False:
+                        async with AsyncSessionLocal() as session:
+                            actor = await AuthRepository(session).get_user_by_id(payload["user_id"])
+                            admin_ok = bool(actor and actor.is_active and actor.role == UserRole.ADMIN)
+            if not admin_ok:
+                return JSONResponse(
+                    status_code=403,
+                    content={"detail": "Metrics access forbidden", "error_code": "FORBIDDEN"},
+                )
     return PlainTextResponse(metrics.render(), media_type="text/plain; version=0.0.4")
 
 app.add_middleware(AuthMiddleware)
 app.add_middleware(ErrorHandlerMiddleware)
+app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(ObservabilityMiddleware)
 add_cors_middleware(app)
 
@@ -152,13 +184,32 @@ frontend_path = os.path.join(os.path.dirname(__file__), "frontend")
 
 @app.get("/")
 def root():
+    new_ui_index = os.path.join(frontend_path, "ui", "index.html")
+    if os.path.exists(new_ui_index):
+        return FileResponse(new_ui_index)
     index_file = os.path.join(frontend_path, "index.html")
     if os.path.exists(index_file):
         return FileResponse(index_file)
     return {"message": "Welcome to RMS API"}
 
 
-# Redundant health check removed (consolidated above)
+def serve_react_ui(request: Request):
+    subpath = request.path_params["subpath"]
+    ui_root = Path(frontend_path, "ui").resolve()
+    ui_index = ui_root / "index.html"
+    if subpath:
+        candidate = (ui_root / subpath).resolve()
+        if candidate.is_relative_to(ui_root) and candidate.is_file():
+            return FileResponse(candidate)
+        if subpath.startswith("assets/"):
+            return JSONResponse(status_code=404, content={"detail": "Asset not found", "error_code": "NOT_FOUND"})
+    if ui_index.is_file():
+        return FileResponse(ui_index)
+    return JSONResponse(status_code=404, content={"detail": "UI bundle not found", "error_code": "NOT_FOUND"})
+
+
+# Serve the SPA as a file route, outside the typed JSON API.
+app.add_route("/ui/{subpath:path}", serve_react_ui, methods=["GET"], include_in_schema=False)
 
 
 # Mount frontend last to avoid route shadowing

@@ -10,12 +10,12 @@ from app.core.enums import OrderSource, OrderType, PaymentMethod, UserRole
 from app.core.exceptions import AuthorizationError
 from app.modules.orders.models import Order
 from app.modules.orders.repository import OrderRepository
-from app.modules.report.service import get_report_summary
 from app.modules.orders.router import (
     get_order_detail,
     update_order,
     update_order_status,
 )
+from app.modules.report.service import get_report_summary
 
 
 @pytest.mark.asyncio

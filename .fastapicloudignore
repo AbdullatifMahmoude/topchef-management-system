@@ -34,3 +34,6 @@ build/
 /app/frontend/cashier/assets/minus.svg
 /app/frontend/cashier/assets/Export.svg
 /app/frontend/cashier/assets/addorminussvg.svg
+
+# Exclude React/Vite source tree; only compiled app/frontend/ui/ is deployed.
+/frontend/

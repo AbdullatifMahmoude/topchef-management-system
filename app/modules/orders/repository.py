@@ -303,7 +303,11 @@ class OrderRepository:
         Assumes all validation has been done in the service layer.
         Does NOT commit - transaction management is handled by service layer.
         """
-        update_dict = update_data.model_dump(exclude_unset=True, exclude={"items", "customer_address", "digital_payment_verified"})
+        # Pricing has already applied waivers and recalculated the persisted totals.
+        update_dict = update_data.model_dump(exclude_unset=True, exclude={
+            "items", "customer_address", "digital_payment_verified", "delivery_fee",
+            "manual_discount_type", "manual_discount_value",
+        })
         
         # Update all provided fields
         for field, value in update_dict.items():

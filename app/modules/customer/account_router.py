@@ -1,7 +1,7 @@
 import json
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Cookie, Depends, Response
+from fastapi import APIRouter, Cookie, Depends, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import desc, select
 from sqlalchemy.exc import IntegrityError
@@ -13,8 +13,17 @@ from app.core.database import get_db
 from app.core.exceptions import (
     AccountAlreadyActiveError,
     AuthenticationError,
+    AuthorizationError,
     NotFoundError,
+    RateLimitError,
     ValidationError,
+)
+from app.core.rate_limit import (
+    check_login_lockout,
+    clear_login_failures,
+    enforce_rate_limit,
+    extract_client_ip,
+    record_login_failure,
 )
 from app.core.redis import get_redis
 from app.core.security import get_password_hash, verify_password
@@ -29,7 +38,9 @@ from app.modules.customer.account_schemas import (
     CustomerCompleteRequest,
     CustomerDeviceResponse,
     CustomerLoginRequest,
+    CustomerMessageResponse,
     CustomerNotificationResponse,
+    CustomerNotificationsReadResponse,
     CustomerNotificationsResponse,
     CustomerOrdersResponse,
     CustomerPointsResponse,
@@ -71,6 +82,19 @@ def _set_refresh_cookie(response: Response, value: str) -> None:
                         secure=True, samesite="none", path="/customer-auth")
 
 
+def _verify_cookie_origin(request: Request | None) -> None:
+    if request is None:
+        return
+    origin = request.headers.get("origin")
+    if not origin:
+        return
+    normalized_origin = origin.strip().rstrip("/")
+    self_origin = f"{request.url.scheme}://{request.url.netloc}".rstrip("/")
+    allowed_origins = set(settings.cors_origins) | {self_origin}
+    if normalized_origin not in allowed_origins:
+        raise AuthorizationError("مصدر الطلب غير مصرح به")
+
+
 async def current_customer_payload(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
     db: AsyncSession = Depends(get_db),
@@ -95,7 +119,19 @@ async def availability(redis=Depends(get_redis)):
 
 
 @router.post("/challenges", response_model=CustomerChallengeResponse)
-async def begin_challenge(data: CustomerChallengeRequest, db: AsyncSession = Depends(get_db), redis=Depends(get_redis)):
+async def begin_challenge(
+    data: CustomerChallengeRequest,
+    db: AsyncSession = Depends(get_db),
+    redis=Depends(get_redis),
+    request: Request = None,
+):
+    await enforce_rate_limit(
+        redis,
+        bucket="customer_challenge_ip",
+        key=extract_client_ip(request),
+        max_requests=10,
+        window_seconds=600,
+    )
     repo = CustomerRepository(db)
     email = normalize_email(data.email)
     phone = normalize_egyptian_phone(data.phone) if data.phone else None
@@ -118,25 +154,62 @@ async def begin_challenge(data: CustomerChallengeRequest, db: AsyncSession = Dep
 
 
 @router.post("/challenges/{challenge_id}/verify", response_model=CustomerChallengeStatus)
-async def verify_challenge(challenge_id: str, data: CustomerChallengeVerifyRequest,
-                           redis=Depends(get_redis)):
+async def verify_challenge(
+    challenge_id: str,
+    data: CustomerChallengeVerifyRequest,
+    redis=Depends(get_redis),
+    request: Request = None,
+):
+    await enforce_rate_limit(
+        redis,
+        bucket="customer_verify_ip",
+        key=extract_client_ip(request),
+        max_requests=20,
+        window_seconds=600,
+    )
     return CustomerChallengeStatus(
         verified=await verify_email_challenge(redis, challenge_id, data.code)
     )
 
 
 @router.post("/login", response_model=CustomerTokenResponse)
-async def login_customer(data: CustomerLoginRequest, response: Response,
-                         db: AsyncSession = Depends(get_db)):
+async def login_customer(
+    data: CustomerLoginRequest,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    redis=Depends(get_redis),
+    request: Request = None,
+):
+    await enforce_rate_limit(
+        redis,
+        bucket="customer_login_ip",
+        key=extract_client_ip(request),
+        max_requests=20,
+        window_seconds=300,
+    )
     repo = CustomerRepository(db)
     identifier = data.identifier.strip()
+    is_email = "@" in identifier
+    normalized_id = (
+        normalize_email(identifier)
+        if is_email
+        else (normalize_egyptian_phone(identifier) or identifier.lower())
+    )
+    lockout_key = f"customer_login:{normalized_id}"
+    remaining = await check_login_lockout(redis, lockout_key)
+    if remaining > 0:
+        raise RateLimitError(
+            f"تم قفل الحساب مؤقتاً بسبب محاولات دخول متكررة. حاول بعد {remaining} ثانية."
+        )
     customer = (
-        await repo.get_by_email(normalize_email(identifier))
-        if "@" in identifier
-        else await repo.get_by_phone(normalize_egyptian_phone(identifier))
+        await repo.get_by_email(normalized_id)
+        if is_email
+        else await repo.get_by_phone(normalized_id)
     )
     if not customer or not customer.pin_hash or not verify_password(data.pin, customer.pin_hash):
+        await record_login_failure(redis, lockout_key)
         raise AuthenticationError("رقم الهاتف أو البريد أو PIN غير صحيح")
+    await clear_login_failures(redis, lockout_key)
     access, refresh, _device = await create_device_session(db, customer.id, data.device_name)
     await db.commit()
     _set_refresh_cookie(response, refresh)
@@ -193,8 +266,13 @@ async def complete_customer_auth(data: CustomerCompleteRequest, response: Respon
 
 
 @router.post("/refresh", response_model=CustomerTokenResponse)
-async def refresh_customer_session(response: Response, db: AsyncSession = Depends(get_db),
-                                   topchef_customer_refresh: str | None = Cookie(default=None)):
+async def refresh_customer_session(
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    topchef_customer_refresh: str | None = Cookie(default=None),
+    request: Request = None,
+):
+    _verify_cookie_origin(request)
     if not topchef_customer_refresh:
         raise AuthenticationError("انتهت جلسة الجهاز")
     access, refresh, device = await rotate_device_session(db, topchef_customer_refresh)
@@ -204,8 +282,13 @@ async def refresh_customer_session(response: Response, db: AsyncSession = Depend
 
 
 @router.post("/session", response_model=CustomerSessionResponse)
-async def customer_session(response: Response, db: AsyncSession = Depends(get_db),
-                           topchef_customer_refresh: str | None = Cookie(default=None)):
+async def customer_session(
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    topchef_customer_refresh: str | None = Cookie(default=None),
+    request: Request = None,
+):
+    _verify_cookie_origin(request)
     if not topchef_customer_refresh:
         return CustomerSessionResponse(authenticated=False)
     try:
@@ -229,8 +312,14 @@ async def customer_session(response: Response, db: AsyncSession = Depends(get_db
     )
 
 
-@router.post("/logout")
-async def customer_logout(response: Response, payload=Depends(current_customer_payload), db: AsyncSession = Depends(get_db)):
+@router.post("/logout", response_model=CustomerMessageResponse)
+async def customer_logout(
+    response: Response,
+    payload=Depends(current_customer_payload),
+    db: AsyncSession = Depends(get_db),
+    request: Request = None,
+):
+    _verify_cookie_origin(request)
     device = await db.get(models.CustomerDevice, payload["device_id"])
     if device:
         device.revoked_at = datetime.now(UTC).replace(tzinfo=None)
@@ -310,7 +399,7 @@ async def customer_notifications(payload=Depends(current_customer_payload), db: 
     )
 
 
-@router.post("/me/notifications/read")
+@router.post("/me/notifications/read", response_model=CustomerNotificationsReadResponse)
 async def read_customer_notifications(payload=Depends(current_customer_payload), db: AsyncSession = Depends(get_db)):
     rows = list((await db.scalars(
         select(models.CustomerNotification).where(
@@ -327,7 +416,7 @@ async def read_customer_notifications(payload=Depends(current_customer_payload),
     return {"updated": len(rows)}
 
 
-@router.delete("/me/notifications/{notification_id}")
+@router.delete("/me/notifications/{notification_id}", response_model=CustomerMessageResponse)
 async def dismiss_customer_notification(notification_id: int, payload=Depends(current_customer_payload),
                                         db: AsyncSession = Depends(get_db)):
     notification = await db.scalar(select(models.CustomerNotification).where(
@@ -362,7 +451,7 @@ async def add_my_address(data: CustomerAddressCreate, payload=Depends(current_cu
     return address
 
 
-@router.delete("/me/addresses/{address_id}")
+@router.delete("/me/addresses/{address_id}", response_model=CustomerMessageResponse)
 async def delete_my_address(address_id: int, payload=Depends(current_customer_payload),
                             db: AsyncSession = Depends(get_db), redis=Depends(get_redis)):
     address = await db.get(models.CustomerAddress, address_id)
@@ -389,7 +478,7 @@ async def list_my_devices(payload=Depends(current_customer_payload), db: AsyncSe
     ) for device in result.scalars().all()]
 
 
-@router.delete("/me/devices/{device_id}")
+@router.delete("/me/devices/{device_id}", response_model=CustomerMessageResponse)
 async def revoke_my_device(device_id: str, response: Response, payload=Depends(current_customer_payload),
                            db: AsyncSession = Depends(get_db)):
     device = await db.get(models.CustomerDevice, device_id)

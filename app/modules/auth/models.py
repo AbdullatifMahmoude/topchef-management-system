@@ -1,8 +1,6 @@
-from datetime import datetime
-
 from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, String
 
-from app.core.database import Base
+from app.core.database import Base, utc_now_naive
 
 
 class PasswordResetCode(Base):
@@ -14,4 +12,4 @@ class PasswordResetCode(Base):
     expires_at = Column(DateTime, nullable=False, index=True)
     attempts = Column(Integer, nullable=False, default=0)
     is_used = Column(Boolean, nullable=False, default=False)
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    created_at = Column(DateTime, nullable=False, default=utc_now_naive)

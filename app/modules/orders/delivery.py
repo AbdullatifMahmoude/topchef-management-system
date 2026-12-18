@@ -62,6 +62,93 @@ class AvailabilityUpdate(BaseModel):
     availability: Literal["online", "break", "offline"]
 
 
+class DeliveryProfileResponse(BaseModel):
+    id: int
+    username: str
+    name: str
+    role: str
+    availability: str
+
+
+class AvailabilityResponse(BaseModel):
+    availability: Literal["online", "break", "offline"]
+
+
+class DeliveryOrderItemPayload(BaseModel):
+    name: str
+    quantity: int
+    unit_price_piastres: int
+
+
+class DeliveryOrderPayloadResponse(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    order_id: str
+    order_number: str | None = None
+    customer_name: str | None = None
+    customer_address: str | None = None
+    customer_phone: str | None = None
+    payment_method: str | None = None
+    amount_due_piastres: int | None = None
+    delivery_fee_piastres: int | None = None
+    created_at: datetime | None = None
+    ready_at: datetime | None = None
+    status: str
+    attempt: int | None = None
+    address_version: str | None = None
+    failure_reason: str | None = None
+    captain_id: int | None = None
+    notes: str | None = None
+    restaurant_due_piastres: int | None = None
+    items: list[DeliveryOrderItemPayload] | None = None
+
+
+class DeliveryOrdersListResponse(BaseModel):
+    orders: list[DeliveryOrderPayloadResponse]
+    next_offset: int | None = None
+    captain_id: int | None = None
+
+
+class DeliveryReadyResponse(BaseModel):
+    order_id: str
+    delivery_ready_at: datetime
+
+
+class CashierDeliveryQueueOrder(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    id: int
+    order_number: str | None = None
+    customer_name: str | None = None
+    order_status: OrderStatus
+    delivery_person_id: int | None = None
+    delivery_ready_at: datetime | None = None
+    delivery_attempt: int
+    delivery_fee: Decimal
+    full_name: str | None = None
+    username: str | None = None
+    reason: str | None = None
+    returned_at: datetime | None = None
+    return_id: int | None = None
+    cancellation_pending: bool
+
+
+class CashierDeliveryQueueResponse(BaseModel):
+    delivery_app_enabled: bool
+    orders: list[CashierDeliveryQueueOrder]
+    next_offset: int | None = None
+
+
+class DeliveryReturnAckResponse(BaseModel):
+    status: str
+    returned_at: datetime
+
+
+class DeliveryRetryResponse(BaseModel):
+    status: str
+    attempt: int
+
+
 def active_captain(captain_id: int):
     return select(User).where(
         User.id == captain_id, User.role == UserRole.DELIVERY, User.is_active.is_(True), User.is_deleted.is_(False),
@@ -151,13 +238,13 @@ def verify_attempt(order: Order, attempt: int) -> None:
         raise HTTPException(409, "محاولة التوصيل اتغيّرت. حدّث الطلب")
 
 
-@router.get("/delivery/me")
+@router.get("/delivery/me", response_model=DeliveryProfileResponse)
 async def profile(captain: Captain):
     return {"id": captain.id, "username": captain.username, "name": captain.full_name or captain.username,
             "role": "delivery", "availability": captain.delivery_availability}
 
 
-@router.patch("/delivery/me/availability")
+@router.patch("/delivery/me/availability", response_model=AvailabilityResponse)
 async def set_availability(data: AvailabilityUpdate, captain: Captain, service: Service):
     row = await service.db.scalar(active_captain(captain.id).with_for_update().execution_options(populate_existing=True))
     if row is None:
@@ -167,7 +254,7 @@ async def set_availability(data: AvailabilityUpdate, captain: Captain, service: 
     return {"availability": data.availability}
 
 
-@router.get("/delivery/orders")
+@router.get("/delivery/orders", response_model=DeliveryOrdersListResponse, response_model_exclude_unset=True)
 async def list_orders(
     captain: Captain, service: Service,
     view: Literal["active", "history"] = "active",
@@ -224,12 +311,12 @@ async def list_orders(
     }
 
 
-@router.get("/delivery/orders/{order_id}")
+@router.get("/delivery/orders/{order_id}", response_model=DeliveryOrderPayloadResponse, response_model_exclude_unset=True)
 async def details(order_id: int, captain: Captain, service: Service):
     return await order_details(service, order_id, captain.id)
 
 
-@router.post("/orders/{order_id}/ready-for-pickup", dependencies=[Depends(require_delivery_app)])
+@router.post("/orders/{order_id}/ready-for-pickup", response_model=DeliveryReadyResponse, dependencies=[Depends(require_delivery_app)])
 async def mark_ready(order_id: int, actor: Actor, service: Service, data: DeliveryAttemptAction | None = None):
     if actor.role not in (UserRole.CASHIER, UserRole.ADMIN) or not actor.is_active:
         raise AuthorizationError("تسجيل الجاهزية للكاشير أو الإدارة فقط")
@@ -251,7 +338,7 @@ async def mark_ready(order_id: int, actor: Actor, service: Service, data: Delive
     return {"order_id": str(order.id), "delivery_ready_at": order.delivery_ready_at}
 
 
-@router.post("/delivery/orders/{order_id}/pickup")
+@router.post("/delivery/orders/{order_id}/pickup", response_model=DeliveryOrderPayloadResponse, response_model_exclude_unset=True)
 async def pickup(order_id: int, captain: Captain, service: Service, data: DeliveryAttemptAction | None = None):
     order = await locked_order(service, order_id, captain.id)
     verify_attempt(order, data.attempt if data else 1)
@@ -268,7 +355,7 @@ async def pickup(order_id: int, captain: Captain, service: Service, data: Delive
     return await order_details(service, order_id, captain.id)
 
 
-@router.post("/delivery/orders/{order_id}/deliver")
+@router.post("/delivery/orders/{order_id}/deliver", response_model=DeliveryOrderPayloadResponse, response_model_exclude_unset=True)
 async def deliver(order_id: int, payload: DeliveryConfirmation, captain: Captain, service: Service):
     order = await locked_order(service, order_id, captain.id)
     verify_attempt(order, payload.attempt)
@@ -292,7 +379,7 @@ async def deliver(order_id: int, payload: DeliveryConfirmation, captain: Captain
     return await order_details(service, order_id, captain.id)
 
 
-@router.post("/delivery/orders/{order_id}/fail")
+@router.post("/delivery/orders/{order_id}/fail", response_model=DeliveryOrderPayloadResponse, response_model_exclude_unset=True)
 async def fail(order_id: int, data: DeliveryFailure, captain: Captain, service: Service):
     order = await locked_order(service, order_id, captain.id)
     verify_attempt(order, data.attempt)
@@ -322,7 +409,7 @@ async def cashier_order(service: OrderService, actor: UserResponse, order_id: in
     return order
 
 
-@router.get("/cashier/delivery/orders")
+@router.get("/cashier/delivery/orders", response_model=CashierDeliveryQueueResponse)
 async def cashier_queue(
     actor: Actor, service: Service, offset: Annotated[int, Query(ge=0)] = 0,
 ):
@@ -354,7 +441,7 @@ async def cashier_queue(
     }
 
 
-@router.post("/cashier/delivery/orders/{order_id}/return")
+@router.post("/cashier/delivery/orders/{order_id}/return", response_model=DeliveryReturnAckResponse)
 async def receive_return(order_id: int, data: DeliveryAttemptAction, actor: Actor, service: Service):
     order = await cashier_order(service, actor, order_id)
     verify_attempt(order, data.attempt)
@@ -371,7 +458,7 @@ async def receive_return(order_id: int, data: DeliveryAttemptAction, actor: Acto
     return {"status": "returned", "returned_at": row.returned_at}
 
 
-@router.post("/cashier/delivery/orders/{order_id}/retry")
+@router.post("/cashier/delivery/orders/{order_id}/retry", response_model=DeliveryRetryResponse)
 async def retry_delivery(order_id: int, data: RetryDelivery, actor: Actor, service: Service):
     order = await cashier_order(service, actor, order_id)
     verify_attempt(order, data.attempt)

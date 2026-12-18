@@ -132,3 +132,11 @@ class CustomerPointsResponse(BaseModel):
     balance: int
     program_active: bool
     redemption_options: list[CustomerRedemptionOption] = Field(default_factory=list)
+
+
+class CustomerMessageResponse(BaseModel):
+    message: str
+
+
+class CustomerNotificationsReadResponse(BaseModel):
+    updated: int

@@ -19,7 +19,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.core.database import Base
+from app.core.database import Base, utc_now
 
 
 class CashierShift(Base):
@@ -27,7 +27,7 @@ class CashierShift(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    start_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+    start_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     end_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     target_date: Mapped[date] = mapped_column(Date, index=True)
     cash_tracking_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
@@ -39,8 +39,8 @@ class CashierShift(Base):
     # Closing/reopening a shift updates this timestamp.
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
-        default=datetime.utcnow,
-        onupdate=datetime.utcnow,
+        default=utc_now,
+        onupdate=utc_now,
         server_default=func.now(),
         nullable=False,
     )
@@ -63,7 +63,7 @@ class ShiftExpense(Base):
     title: Mapped[str] = mapped_column(String(120), nullable=False)
     amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow, server_default=func.now(), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, server_default=func.now(), nullable=False)
     is_deleted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     paid_from: Mapped[str] = mapped_column(String(20), nullable=False, default="legacy_unverified", server_default="legacy_unverified")
     receipt_reference: Mapped[str | None] = mapped_column(String(200), nullable=True)
@@ -80,7 +80,7 @@ class ShiftCashAddition(Base):
     admin_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), index=True)
     amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     reason: Mapped[str] = mapped_column(String(500), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow, server_default=func.now(), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, server_default=func.now(), nullable=False)
 
     shift = relationship("CashierShift", backref="cash_additions")
     admin = relationship("User")

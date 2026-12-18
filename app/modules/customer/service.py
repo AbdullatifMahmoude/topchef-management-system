@@ -68,18 +68,11 @@ class CustomerService:
 
     async def get_customer(self, customer_id: int) -> models.Customer:
         # Always load from DB so callers get a session-bound ORM with addresses.
-        # (Rebuilding Customer from Redis JSON dropped addresses and broke mutations.)
+        # Do NOT write CustomerResponse into `customer_profile:{id}`: that key
+        # stores the customer-facing CustomerProfile (which includes email).
         customer = await self.repository.get_by_id(customer_id)
         if not customer:
             raise NotFoundError(f"Customer with id {customer_id} not found")
-        
-        if self.redis:
-            try:
-                data = schemas.CustomerResponse.model_validate(customer).model_dump_json()
-                await self.redis.setex(f"customer_profile:{customer_id}", 3600, data)
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("Customer profile cache write failed: %s", exc)
-        
         return customer
 
     async def get_customer_by_phone(self, phone: str) -> models.Customer:
@@ -160,5 +153,5 @@ class CustomerService:
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Customer cache delete failed for %s: %s", key, exc)
 
-    async def list_customers(self) -> list[models.Customer]:
-        return await self.repository.list_customers()
+    async def list_customers(self, *, limit: int = 100, offset: int = 0) -> list[models.Customer]:
+        return await self.repository.list_customers(limit=limit, offset=offset)

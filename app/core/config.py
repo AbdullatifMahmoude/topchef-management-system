@@ -9,6 +9,9 @@ from pydantic_settings import BaseSettings
 class Settings(BaseSettings):
     PROJECT_NAME: str = "Top chef restaurant management system"
     VERSION: str = "0.0.1"
+    ENVIRONMENT: str = "development"
+    EXPOSE_API_DOCS: bool | None = None
+    METRICS_TOKEN: SecretStr | None = None
     DATABASE_URL: str | None = None
     DB_POOL_SIZE: int = Field(default=3, ge=1, le=10)
     DB_MAX_OVERFLOW: int = Field(default=2, ge=0, le=10)
@@ -33,6 +36,16 @@ class Settings(BaseSettings):
     SUPPORT_EMAIL: str | None = None
     TERMINAL_ID: str = Field(default=os.getenv("TERMINAL_ID", "T1"))
     CORS_ORIGINS: str = "http://127.0.0.1:5500,http://localhost:5500,https://topchef-dashboard.vercel.app,https://topchefeg.com,https://www.topchefeg.com"
+
+    @property
+    def is_production(self) -> bool:
+        return self.ENVIRONMENT.strip().lower() == "production"
+
+    @property
+    def docs_enabled(self) -> bool:
+        if self.EXPOSE_API_DOCS is not None:
+            return self.EXPOSE_API_DOCS
+        return not self.is_production
 
     @property
     def delivery_app_enabled(self) -> bool:

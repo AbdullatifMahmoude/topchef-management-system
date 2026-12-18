@@ -47,11 +47,14 @@ class UserService:
         if not user: 
             raise NotFoundError(f"user with id:{userid} not found")
             
-        # 3. Save to Cache (10 minutes)
+        # 3. Save active users to cache (10 minutes); never cache inactive accounts
         if self.redis:
             try:
-                user_res = schemas.UserResponse.model_validate(user)
-                await self.redis.setex(cache_key, 600, user_res.model_dump_json())
+                if user.is_active:
+                    user_res = schemas.UserResponse.model_validate(user)
+                    await self.redis.setex(cache_key, 600, user_res.model_dump_json())
+                else:
+                    await self.redis.delete(cache_key)
             except Exception as e:  # noqa: BLE001
                 logger.warning(f"Redis error caching user {userid}: {e}")
                 

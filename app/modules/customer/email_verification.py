@@ -95,21 +95,55 @@ async def verify_email_challenge(redis, challenge_id: str, code: str) -> bool:
     if redis is None:
         raise AuthenticationServiceUnavailable()
     key = _challenge_key(challenge_id)
-    raw = await redis.get(key)
+    if callable(getattr(redis, "transaction", None)):
+        # WATCH retries concurrent changes. XX + KEEPTTL prevents recreating
+        # a consumed/expired challenge or extending its original deadline.
+        async def verify(pipe):
+            record = _read_challenge(await pipe.get(key))
+            valid = _check_code(record, code)
+            pipe.multi()
+            if record["attempts"] > MAX_VERIFY_ATTEMPTS:
+                pipe.delete(key)
+            else:
+                pipe.set(key, json.dumps(record), xx=True, keepttl=True)
+            return valid
+
+        valid = await redis.transaction(verify, key, value_from_callable=True)
+        return _verification_result(valid)
+
+    record = _read_challenge(await redis.get(key))
+    valid = _check_code(record, code)
+    if record["attempts"] > MAX_VERIFY_ATTEMPTS:
+        await redis.delete(key)
+    else:
+        remaining = await redis.ttl(key)
+        if remaining <= 0:
+            raise AuthenticationError("انتهت صلاحية رمز التحقق")
+        await redis.setex(key, remaining, json.dumps(record))
+    return _verification_result(valid)
+
+
+def _read_challenge(raw) -> dict:
     if not raw:
         raise AuthenticationError("انتهت صلاحية رمز التحقق")
-    record = json.loads(raw)
-    attempts = int(record.get("attempts", 0)) + 1
-    if attempts > MAX_VERIFY_ATTEMPTS:
-        await redis.delete(key)
+    return json.loads(raw)
+
+
+def _check_code(record: dict, code: str) -> bool | None:
+    record["attempts"] = int(record.get("attempts", 0)) + 1
+    if record["attempts"] > MAX_VERIFY_ATTEMPTS:
+        return None
+    valid = hmac.compare_digest(record.get("code_digest", ""), _digest(code.strip()))
+    if valid:
+        record["verified"] = True
+    return valid
+
+
+def _verification_result(valid: bool | None) -> bool:
+    if valid is None:
         raise AuthenticationError("تم تجاوز عدد محاولات إدخال الرمز")
-    if not hmac.compare_digest(record.get("code_digest", ""), _digest(code.strip())):
-        record["attempts"] = attempts
-        await redis.setex(key, CHALLENGE_TTL_SECONDS, json.dumps(record))
+    if not valid:
         raise AuthenticationError("رمز التحقق غير صحيح")
-    record["attempts"] = attempts
-    record["verified"] = True
-    await redis.setex(key, CHALLENGE_TTL_SECONDS, json.dumps(record))
     return True
 
 

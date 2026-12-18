@@ -40,7 +40,7 @@ async def create_offer(
 async def offer_analytics(
     db: AsyncSession = Depends(get_db),
     redis = Depends(get_redis),
-    _current_user=Depends(require_capability(Capability.VIEW_OFFERS)),
+    _current_user=Depends(require_capability(Capability.MANAGE_OFFERS)),
 ):
     return await service.OfferService(db, redis).get_analytics()
 

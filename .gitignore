@@ -67,3 +67,7 @@ dedent_launcher.py
 
 # Shared frontend background is served from /assets/.
 app/frontend/cashier/assets/Gemini_Generated_Image_hsee73hsee73hsee.png
+
+# New React/Vite frontend dependencies
+frontend/node_modules/
+frontend/.vite/

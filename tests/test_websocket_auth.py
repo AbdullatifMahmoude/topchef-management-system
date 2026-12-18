@@ -59,6 +59,10 @@ def test_delivery_websocket_receives_updates_only_for_authenticated_captain(monk
     async def find_active_captain(_, user_id):
         return SimpleNamespace(id=user_id, is_active=True, role=UserRole.DELIVERY)
 
+    async def not_revoked(_, _token):
+        return False
+
+    monkeypatch.setattr("app.modules.orders.router.TokenBlacklist.is_revoked", not_revoked)
     monkeypatch.setattr("app.modules.orders.router.AuthRepository.get_user_by_id", find_active_captain)
     with (
         TestClient(isolated_app) as client,
