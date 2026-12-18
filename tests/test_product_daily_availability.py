@@ -6,12 +6,18 @@ import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.business_calendar import (
-    BUSINESS_DAY_START_HOUR, EGYPT_TZ, get_current_business_date, is_weekly_holiday,
+    BUSINESS_DAY_START_HOUR,
+    EGYPT_TZ,
+    get_current_business_date,
+    is_weekly_holiday,
 )
 from app.core.database import Base
 from app.core.enums import ProductType, UserRole
 from app.core.exceptions import ValidationError
-from app.modules.infrastructure.middlewares.role_guard import Capability, _has_capability
+from app.modules.infrastructure.middlewares.role_guard import (
+    Capability,
+    _has_capability,
+)
 from app.modules.menu.models import Category, Product, Variant
 from app.modules.menu.service import ProductService, next_daily_availability_deadline
 from app.modules.orders.schemas import OrderItemCreate
@@ -28,8 +34,10 @@ def test_only_cashier_and_admin_can_change_daily_availability():
 def test_deadline_uses_restaurant_business_day_and_skips_friday():
     before_cutoff = datetime(2026, 10, 1, 6, 30, tzinfo=EGYPT_TZ)
     after_cutoff = datetime(2026, 10, 1, 8, 0, tzinfo=EGYPT_TZ)
-    assert next_daily_availability_deadline(before_cutoff) == datetime(2026, 10, 1, 4, 0)
-    assert next_daily_availability_deadline(after_cutoff) == datetime(2026, 10, 3, 4, 0)
+    assert next_daily_availability_deadline(before_cutoff) == datetime(2026, 10, 1, 4, tzinfo=UTC).replace(tzinfo=None)
+    assert next_daily_availability_deadline(after_cutoff) == datetime(2026, 10, 3, 4, tzinfo=UTC).replace(tzinfo=None)
+    thursday = datetime(2026, 12, 17, 8, tzinfo=EGYPT_TZ)
+    assert next_daily_availability_deadline(thursday) == datetime(2026, 12, 18, 5, tzinfo=UTC).replace(tzinfo=None)
 
 
 @pytest.mark.asyncio

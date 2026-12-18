@@ -6,6 +6,7 @@ EGYPT_TZ = ZoneInfo("Africa/Cairo")
 # Existing order timestamps are naive UTC+03:00, even in winter.
 ORDER_STORAGE_TZ = timezone(timedelta(hours=3))
 WEEKLY_HOLIDAY_WEEKDAY = 4  # Friday (Monday is 0)
+FRIDAY_SERVICE_RESUMED = date(2026, 12, 18)
 
 
 def get_current_business_date(now: datetime | None = None) -> date:
@@ -34,7 +35,7 @@ def order_time_in_cairo(value: datetime) -> datetime:
 
 def is_weekly_holiday(target_date: date | None = None) -> bool:
     business_date = target_date or get_current_business_date()
-    return business_date.weekday() == WEEKLY_HOLIDAY_WEEKDAY
+    return business_date < FRIDAY_SERVICE_RESUMED and business_date.weekday() == WEEKLY_HOLIDAY_WEEKDAY
 
 
 def holiday_name(target_date: date | None = None) -> str | None:

@@ -38,6 +38,7 @@ async def test_rider_stats_calculates_active_order_age_with_cairo_time():
         order_type=OrderType.DELIVERY,
         delivery_person_id=None,
         delivery_person_name=None,
+        delivery_ready_at=None,
         total_amount=100,
         delivery_fee=10,
         payment_method=PaymentMethod.CASH,
@@ -63,6 +64,8 @@ async def test_rider_stats_separates_gross_collection_fee_and_restaurant_remitta
         full_name="Rider",
         username="rider",
         phone="01000000000",
+        is_active=True,
+        delivery_availability="online",
     )
     orders = [
         SimpleNamespace(
@@ -72,6 +75,7 @@ async def test_rider_stats_separates_gross_collection_fee_and_restaurant_remitta
             order_type=OrderType.DELIVERY,
             delivery_person_id=7,
             delivery_person_name="Rider",
+            delivery_ready_at=datetime.now(EGYPT_TZ),
             total_amount=120,
             delivery_fee=20,
             payment_method=PaymentMethod.CASH,
@@ -123,3 +127,4 @@ async def test_rider_stats_separates_gross_collection_fee_and_restaurant_remitta
     assert stats["order_value"] == 170
     assert stats["total_orders"] == 2
     assert result["summary"]["cash_to_collect"] == 120
+    assert result["orders"][0]["delivery_ready_at"] == orders[0].delivery_ready_at

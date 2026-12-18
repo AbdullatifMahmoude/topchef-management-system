@@ -4,7 +4,8 @@ from collections import defaultdict
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import AuthenticationError
+from app.core.enums import UserRole
+from app.core.exceptions import AuthenticationError, AuthorizationError
 from app.core.logging import logger
 from app.core.security import create_access_token, get_password_hash, verify_password
 from app.modules.auth.repository import AuthRepository
@@ -29,7 +30,7 @@ class AuthService:
         self.redis = redis
         self.repo = AuthRepository(db)
 
-    async def login(self, credentials: LoginRequest) -> TokenResponse:
+    async def login(self, credentials: LoginRequest, *, expected_role: UserRole | None = None) -> TokenResponse:
         username_key = credentials.username.lower()
 
         # Check if account is temporarily locked
@@ -42,6 +43,8 @@ class AuthService:
             )
 
         user = await self.repo.get_user_by_username(credentials.username)
+        if user is None and expected_role == UserRole.DELIVERY and credentials.username != username_key:
+            user = await self.repo.get_user_by_username(username_key)
 
         if not user:
             logger.warning(f"Login attempt failed: user '{credentials.username}' not found")
@@ -59,6 +62,9 @@ class AuthService:
 
         # Successful login — reset failed attempts
         _login_attempts.pop(username_key, None)
+
+        if expected_role is not None and user.role != expected_role:
+            raise AuthorizationError("Account cannot sign in to this application")
 
         token_data = {
             "sub": user.username,

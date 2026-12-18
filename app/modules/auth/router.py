@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
+from app.core.enums import UserRole
 from app.core.redis import get_redis
 from app.modules.auth.schemas import (
     ForgotPasswordRequest,
@@ -13,6 +14,7 @@ from app.modules.auth.schemas import (
     VerificationStatusResponse,
 )
 from app.modules.auth.service import AuthService
+from app.modules.infrastructure.delivery import require_delivery_app
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -40,12 +42,14 @@ async def login(
     login_data: LoginRequest,
     db: AsyncSession = Depends(get_db),
     redis = Depends(get_redis),
+    role: UserRole | None = None,
 ):
+    if role == UserRole.DELIVERY:
+        require_delivery_app()
     auth_service = AuthService(db, redis=redis)
-    response = await auth_service.login(login_data)
+    response = await auth_service.login(login_data, expected_role=role) if role else await auth_service.login(login_data)
     
     # Start shift only if the user is a cashier
-    from app.core.enums import UserRole
     if response.role == UserRole.CASHIER:
         from app.modules.shifts.service import ShiftsService
         shifts_service = ShiftsService(db, redis)

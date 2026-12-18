@@ -2216,3 +2216,17 @@ nav.cashier_nav {
   .edit_order_modal_layout .local_menu_header { flex-direction: column; }
   .edit_order_modal_layout .local_product_search { width: 100%; min-width: 0; }
 }
+
+.delivery-desk-order {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--color-border, #ddd);
+}
+
+.delivery-desk-order p {
+  margin: 4px 0;
+}
+
+.delivery-desk-order button,
+#delivery-desk-assignment button {
+  margin: 6px 0 0 8px;
+}

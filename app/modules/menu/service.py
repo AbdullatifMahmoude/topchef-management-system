@@ -183,12 +183,46 @@ class ProductService:
             async with self.db.begin():
                 yield
 
-    async def _invalidate_cache(self):
+    async def _invalidate_cache(self) -> bool:
         if self.redis:
             try:
                 await self.redis.delete("menu:products")
             except Exception as e:  # noqa: BLE001
                 logger.warning(f"Redis error invalidating products cache: {e}")
+                return False
+        return True
+
+    async def replace_image(self, product_id: int, raw: bytes) -> schemas.ProductResponse:
+        from sqlalchemy import select
+        from starlette.concurrency import run_in_threadpool
+
+        from app.core.events import order_events_manager
+        from app.modules.menu import images
+
+        existing = await self.db.scalar(select(models.Product.id).where(
+            models.Product.id == product_id, models.Product.is_deleted.is_(False),
+        ))
+        if existing is None:
+            raise NotFoundError(f"Product With id:{product_id}")
+        # Release the DB connection before waiting on the image service.
+        await self.db.rollback()
+        options = images.credentials()
+        uploaded = await run_in_threadpool(images.upload_image, product_id, raw, options)
+        product = await self.repo.get_by_id(product_id, lock=True)
+        if product is None:
+            await self.db.rollback()
+            await run_in_threadpool(images.remove_image, product_id, uploaded.public_id, options)
+            raise NotFoundError(f"Product With id:{product_id}")
+        previous = product.image_public_id
+        product.image_url = uploaded.url
+        product.image_public_id = uploaded.public_id
+        result = schemas.ProductResponse.model_validate(product)
+        await self.db.commit()
+        cache_cleared = await self._invalidate_cache()
+        await order_events_manager.emit({"type": "PRODUCT_UPDATED", "data": result.model_dump(mode="json")})
+        if previous and previous != uploaded.public_id and cache_cleared:
+            await run_in_threadpool(images.remove_image, product_id, previous, options)
+        return result
 
     async def get_product(self, product_id: int, check_cache: bool = True, only_active: bool = False):
         # 1. Try Cache Path (Used strictly for public active-only requests)

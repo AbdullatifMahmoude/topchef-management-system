@@ -70,11 +70,13 @@ class ProductRepository:
     def __init__(self, db: AsyncSession):
         self.db = db
 
-    async def get_by_id(self, productid: int):
+    async def get_by_id(self, productid: int, *, lock: bool = False):
         stmt = select(models.Product).options(
             selectinload(models.Product.category),
             selectinload(models.Product.variants)
         ).where(models.Product.id == productid, models.Product.is_deleted == False)
+        if lock:
+            stmt = stmt.with_for_update().execution_options(populate_existing=True)
         product = await self.db.execute(stmt)
         return product.scalar_one_or_none()
 

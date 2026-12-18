@@ -38,6 +38,7 @@ class CreateProduct(ProductBase):
 class ProductResponse(ProductBase):
     id: int
     variants: list[VariantResponse]
+    image_url: str | None = None
     temporary_unavailable_until: datetime | None = None
     model_config = ConfigDict(from_attributes=True)
 

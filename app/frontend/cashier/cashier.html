@@ -343,6 +343,39 @@
           <article><span>قيمة طلبات الدليفري</span><strong id="cashierRidersValue">0 ج.م</strong></article>
         </div>
 
+        <section id="delivery-desk-section" class="riders_table_wrapper" style="padding: 16px; margin-bottom: 16px;" hidden>
+          <h3>إسناد الطلبات والمرتجعات</h3>
+          <p id="delivery-desk-feedback" role="status"></p>
+          <form id="delivery-desk-assignment" hidden>
+            <p id="delivery-desk-selection"></p>
+            <label for="delivery-desk-captain">الكابتن</label>
+            <select id="delivery-desk-captain" required></select>
+            <label id="delivery-desk-fee-label" hidden>رسوم التوصيل
+              <input id="delivery-desk-fee" type="number" min="0" step="0.01" inputmode="decimal">
+            </label>
+            <button class="cash_custody_button" type="submit">حفظ الإسناد</button>
+            <button class="filter_btn" id="delivery-desk-close" type="button">إغلاق</button>
+          </form>
+          <div id="delivery-desk-orders"></div>
+          <button class="filter_btn" id="delivery-desk-more" type="button" hidden>عرض المزيد</button>
+        </section>
+
+        <section id="cashier-remittance-section" class="riders_table_wrapper" style="padding: 16px; margin-bottom: 16px;" hidden>
+          <h3>طلبات توريد الكباتن</h3>
+          <div id="cashier-remittance-queue" aria-live="polite"></div>
+          <button class="filter_btn" id="cashier-remittance-more" type="button" hidden>عرض المزيد</button>
+          <form id="cashier-remittance-review" hidden>
+            <p id="cashier-remittance-request"></p>
+            <ul id="cashier-remittance-allocation"></ul>
+            <label for="cashier-remittance-count">المبلغ اللي استلمته وعدّيته (جنيه)</label>
+            <input id="cashier-remittance-count" type="number" min="0" step="0.01" inputmode="decimal" required>
+            <button class="cash_custody_button" type="submit" value="confirm">تأكيد استلام الكاش</button>
+            <button class="cash_custody_button" type="submit" value="return">رجّع الطلب للتعديل</button>
+            <button class="filter_btn" id="cashier-remittance-cancel" type="button">إغلاق</button>
+            <p id="cashier-remittance-feedback" role="status"></p>
+          </form>
+        </section>
+
         <div class="riders_table_wrapper" style="background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; overflow: hidden;">
           <table style="width: 100%; border-collapse: collapse; direction: rtl; text-align: right;">
             <thead>
@@ -408,6 +441,8 @@
       </script>
     <script src="../js/custom-select.js?v=20260820-global-select"></script>
     <script src="js/cashier-live.js?v=20260825-live-socket"></script>
-    <script src="js/cashier.js?v=20261119-phone-name"></script>
+    <script src="js/cashier.js?v=20261218-optional-delivery"></script>
+    <script src="js/remittances.js?v=20261218-optional-delivery"></script>
+    <script src="js/delivery-desk.js?v=20261218-optional-delivery"></script>
   </body>
 </html>

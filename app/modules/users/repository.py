@@ -1,6 +1,7 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
+from app.core.enums import UserRole
 from app.modules.users import models, schemas
 
 
@@ -51,6 +52,21 @@ class UserRepository:
             select(models.User).where(models.User.is_deleted == False).order_by(models.User.id)
         )
         return userslist.scalars().all()
+
+    async def list_assignable_delivery_users(self):
+        from app.core.config import settings
+
+        user = models.User
+        query = select(
+            user.id, user.username, user.full_name, user.role, user.phone, user.is_active,
+        ).where(
+            user.role == UserRole.DELIVERY, user.is_deleted.is_(False),
+            user.is_active.is_(True),
+        )
+        if settings.delivery_app_enabled:
+            query = query.where(user.delivery_availability == "online")
+        result = await self.db.execute(query.order_by(user.full_name, user.id))
+        return result.mappings().all()
     
     async def create_user(self, userdata: schemas.CreateUser):
         new_user = models.User(**userdata)

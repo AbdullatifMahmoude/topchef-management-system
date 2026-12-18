@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, Column, DateTime, Index, Integer, String
+from sqlalchemy import Boolean, Column, DateTime, Index, Integer, String, UniqueConstraint
 
 from app.core.database import Base, DbEnum
 from app.core.enums import UserRole
@@ -20,11 +20,14 @@ class User(Base):
     hashed_password = Column(String(255), nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)
     is_deleted = Column(Boolean, nullable=False, default=False)
+    delivery_availability = Column(String(8), default="offline", server_default="offline", nullable=False)
+    delivery_registration_id = Column(String(64))
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
     __table_args__ = (
         Index("ix_users_role", "role"),
+        UniqueConstraint("delivery_registration_id", name="uq_users_delivery_registration_id"),
         )
 
     def set_password(self, password: str):

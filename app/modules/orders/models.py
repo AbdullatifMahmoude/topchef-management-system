@@ -64,6 +64,8 @@ class Order(Base):
     
     created_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
     delivery_person_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
+    delivery_ready_at = Column(DateTime(timezone=True), nullable=True)
+    delivery_attempt = Column(Integer, nullable=False, default=1, server_default="1")
     address_id = Column(Integer, ForeignKey("customer_addresses.id"), nullable=True, index=True)
     
     order_type = Column(
@@ -228,6 +230,21 @@ class OrderItem(Base):
     @property
     def product_name(self) -> str | None:
         return self.product.product_name if self.product else None
+
+
+class DeliveryReturn(Base):
+    __tablename__ = "delivery_returns"
+
+    id = Column(Integer, primary_key=True)
+    order_id = Column(Integer, ForeignKey("orders.id", ondelete="RESTRICT"), nullable=False)
+    attempt = Column(Integer, nullable=False)
+    rider_id = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True)
+    reason = Column(String(255), nullable=False)
+    reported_at = Column(DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP"))
+    returned_at = Column(DateTime(timezone=True))
+    returned_by = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"))
+
+    __table_args__ = (UniqueConstraint("order_id", "attempt", name="uq_delivery_return_attempt"),)
 
 
 class OrderStatusHistory(Base):

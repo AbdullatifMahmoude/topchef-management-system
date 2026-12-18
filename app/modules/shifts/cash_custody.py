@@ -15,7 +15,8 @@ from app.core.business_calendar import ORDER_STORAGE_TZ, get_current_business_da
 from app.core.enums import OrderSource, OrderStatus, OrderType, PaymentMethod, UserRole
 from app.core.exceptions import AuthorizationError, NotFoundError, ValidationError
 from app.modules.orders.models import Order
-from app.modules.shifts.models import CashierShift, OrderCashMovement
+from app.modules.orders.returns import current_return
+from app.modules.shifts.models import CashierShift, OrderCashMovement, RiderRemittance
 
 ZERO = Decimal("0.00")
 
@@ -48,12 +49,13 @@ def balances(movements: list[OrderCashMovement]) -> dict[str, Decimal]:
     return result
 
 
-async def active_shift(db: AsyncSession, cashier_id: int) -> CashierShift:
-    shift = await db.scalar(
-        select(CashierShift).where(
-            CashierShift.user_id == cashier_id, CashierShift.end_time.is_(None)
-        ).order_by(CashierShift.id.desc())
-    )
+async def active_shift(db: AsyncSession, cashier_id: int, *, lock: bool = False) -> CashierShift:
+    query = select(CashierShift).where(
+        CashierShift.user_id == cashier_id, CashierShift.end_time.is_(None)
+    ).order_by(CashierShift.id.desc()).limit(1)
+    if lock:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    shift = await db.scalar(query)
     if not shift:
         raise ValidationError("لا يوجد شيفت مفتوح للكاشير")
     from app.modules.shifts.service import is_approved_cutover_shift
@@ -160,6 +162,8 @@ async def record_customer_collection(
     if actor.role == UserRole.DELIVERY:
         if order.order_type != OrderType.DELIVERY or order.delivery_person_id != actor.id:
             raise AuthorizationError("الطلب غير مسند لهذا المندوب")
+        if order.order_status == OrderStatus.OUT_FOR_DELIVERY and await current_return(db, order):
+            raise ValidationError("لا يمكن تسجيل تحصيل لمحاولة تعذّر تسليمها")
         holder, shift_id, rider_id = "rider", None, actor.id
     elif actor.role == UserRole.CASHIER:
         if order.order_type == OrderType.DELIVERY:
@@ -189,6 +193,7 @@ async def record_customer_collection(
 
 async def record_rider_handoff(
     db: AsyncSession, order_id: int, cashier, amount: Decimal, key: str, note: str | None = None,
+    *, remittance_id: int | None = None, shift: CashierShift | None = None,
 ) -> OrderCashMovement:
     if cashier.role != UserRole.CASHIER:
         raise AuthorizationError("الكاشير فقط يؤكد استلام النقد من المندوب")
@@ -196,19 +201,23 @@ async def record_rider_handoff(
     await require_cash_collection_available(db, order)
     if order.order_type != OrderType.DELIVERY or not order.delivery_person_id:
         raise ValidationError("الطلب ليس دليفري مسندًا لمندوب")
-    shift = await active_shift(db, cashier.id)
+    shift = shift or await active_shift(db, cashier.id)
     existing = await _existing_key(db, key, order.id, "rider", "cashier", amount,
                                    actor_id=cashier.id, shift_id=shift.id,
                                    rider_id=order.delivery_person_id)
     if existing:
         return existing
+    if remittance_id is None and await db.scalar(select(RiderRemittance.id).where(
+        RiderRemittance.rider_id == order.delivery_person_id, RiderRemittance.status == "pending",
+    ).limit(1)) is not None:
+        raise ValidationError("للكابتن طلب توريد مفتوح. راجعه من قائمة طلبات التوريد")
     summary = await movement_summary(db, order)
     if amount <= ZERO or amount > summary["rider_holding"]:
         raise ValidationError("المبلغ أكبر من عهدة المندوب المسجلة لهذا الطلب")
     movement = OrderCashMovement(
         order_id=order.id, shift_id=shift.id, rider_id=order.delivery_person_id,
         actor_id=cashier.id, from_holder="rider", to_holder="cashier",
-        amount=amount, note=note, idempotency_key=key,
+        amount=amount, note=note, idempotency_key=key, remittance_id=remittance_id,
     )
     db.add(movement)
     await db.flush()

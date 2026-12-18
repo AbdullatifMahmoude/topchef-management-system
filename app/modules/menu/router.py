@@ -1,5 +1,5 @@
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
@@ -10,7 +10,7 @@ from app.modules.infrastructure.dependencies import (
     get_optional_user,
     require_capability,
 )
-from app.modules.menu import models, schemas, service
+from app.modules.menu import images, models, schemas, service
 
 router = APIRouter(prefix="/menu", tags=["menu"])
 
@@ -237,6 +237,27 @@ async def update_product(
     products_service = service.ProductService(db, redis)
     updateproduct = await products_service.update_product(id, product_data, actor_id=_current_user.id)
     return updateproduct
+
+
+@router.put("/products/{id}/image", response_model=schemas.ProductResponse)
+async def upload_product_image(
+    id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    redis=Depends(get_redis),
+    _current_user=Depends(require_capability(Capability.MANAGE_MENU)),
+):
+    kind = request.headers.get("content-type", "").partition(";")[0].strip().lower()
+    if kind not in {"image/jpeg", "image/png", "image/webp", "application/octet-stream"}:
+        raise HTTPException(415, "اختر صورة JPEG أو PNG أو WebP")
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > images.MAX_IMAGE_BYTES:
+            raise HTTPException(413, "حجم الصورة لازم يكون 8 ميجابايت أو أقل")
+        raw.extend(chunk)
+    if not raw:
+        raise HTTPException(422, "اختر صورة للصنف")
+    return await service.ProductService(db, redis).replace_image(id, bytes(raw))
 
 
 @router.delete("/products/{id}", status_code=status.HTTP_204_NO_CONTENT)

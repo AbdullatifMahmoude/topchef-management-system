@@ -3,16 +3,19 @@ from decimal import Decimal
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     CheckConstraint,
     Date,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     String,
     Text,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -87,6 +90,31 @@ class ShiftCashAddition(Base):
     )
 
 
+class RiderRemittance(Base):
+    __tablename__ = "rider_remittances"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    rider_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), index=True)
+    request_key: Mapped[str] = mapped_column(String(36), unique=True)
+    amount_piastres: Mapped[int] = mapped_column(BigInteger)
+    counted_piastres: Mapped[int | None] = mapped_column(BigInteger)
+    status: Mapped[str] = mapped_column(String(12), default="pending")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    cashier_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    __table_args__ = (
+        Index("ux_rider_remittances_open", "rider_id", unique=True,
+              postgresql_where=text("status IN ('pending', 'returned')"),
+              sqlite_where=text("status IN ('pending', 'returned')")),
+        Index("ix_rider_remittances_queue", "status", "id"),
+        CheckConstraint("status IN ('pending', 'returned', 'confirmed')", name="ck_rider_remittances_status"),
+        CheckConstraint("amount_piastres > 0 AND (counted_piastres IS NULL OR counted_piastres >= 0)",
+                        name="ck_rider_remittances_amount"),
+    )
+
+
 class OrderCashMovement(Base):
     """An append-only record of restaurant-owned cash changing hands."""
 
@@ -96,6 +124,7 @@ class OrderCashMovement(Base):
     order_id: Mapped[int] = mapped_column(Integer, ForeignKey("orders.id", ondelete="RESTRICT"), nullable=False, index=True)
     shift_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("cashier_shifts.id", ondelete="RESTRICT"), index=True)
     rider_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), index=True)
+    remittance_id: Mapped[int | None] = mapped_column(ForeignKey("rider_remittances.id", ondelete="RESTRICT"), index=True)
     actor_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
     from_holder: Mapped[str] = mapped_column(String(16), nullable=False)
     to_holder: Mapped[str] = mapped_column(String(16), nullable=False)

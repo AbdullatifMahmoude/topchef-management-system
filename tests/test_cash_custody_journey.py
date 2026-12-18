@@ -5,14 +5,18 @@ from decimal import Decimal
 from importlib import import_module
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import pytest
-from sqlalchemy import select
+from fastapi import Depends, FastAPI, Header
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import app.main  # noqa: F401 - register all ORM tables
 from app.core.business_calendar import business_day_start, get_current_business_date
-from app.core.database import Base
+from app.core.config import settings
+from app.core.database import Base, get_db
 from app.core.enums import (
     OrderSource,
     OrderStatus,
@@ -22,8 +26,14 @@ from app.core.enums import (
     UserRole,
 )
 from app.core.exceptions import AuthorizationError, ValidationError
+from app.core.redis import get_redis
+from app.modules.auth import register_auth
+from app.modules.auth.dependencies import get_current_user, get_optional_user
 from app.modules.menu.models import Category, Product, Variant
+from app.modules.orders import register_orders
+from app.modules.orders.dependencies import get_order_service
 from app.modules.orders.models import (
+    DeliveryReturn,
     Order,
     OrderModificationHistory,
     OrderStatusHistory,
@@ -38,6 +48,7 @@ from app.modules.orders.schemas import (
 )
 from app.modules.orders.service import OrderService
 from app.modules.report.service import get_report_data, get_report_orders
+from app.modules.shifts import register_shifts, remittances
 from app.modules.shifts.cash_custody import (
     assert_financial_change_clear,
     movement_summary,
@@ -67,7 +78,9 @@ from app.modules.shifts.router import (
     update_admin_expense,
 )
 from app.modules.shifts.service import ShiftsService
+from app.modules.users import register_user
 from app.modules.users.models import User
+from app.modules.users.schemas import UserResponse
 
 
 @pytest.fixture(autouse=True)
@@ -139,7 +152,7 @@ async def seed(cash_db):
     other = User(username="custody-other", full_name="Other", role=UserRole.CASHIER,
                  phone="01000003002", hashed_password="test")
     rider = User(username="custody-rider", full_name="Rider", role=UserRole.DELIVERY,
-                 phone="01000003003", hashed_password="test")
+                 phone="01000003003", hashed_password="test", delivery_availability="online")
     admin = User(username="custody-admin", full_name="Admin", role=UserRole.ADMIN,
                  phone="01000003004", hashed_password="test")
     cash_db.add_all([cashier, other, rider, admin])
@@ -168,6 +181,328 @@ async def order(cash_db, number, cashier, created_at, amount, kind=OrderType.TAK
     cash_db.add(row)
     await cash_db.flush()
     return row
+
+
+@pytest.mark.asyncio
+async def test_failed_delivery_requires_return_before_retry_or_cancellation(cash_db, monkeypatch):
+    cashier, other, rider, admin, _, created_at = await seed(cash_db)
+    original = await order(cash_db, "APP-RETURN", cashier, created_at, "150.00", OrderType.DELIVERY, rider, "20.00")
+    await cash_db.commit()
+    api, _ = delivery_api(cash_db, monkeypatch, cashier, other, rider, admin)
+    captain = {"X-Actor": rider.username}
+    owner = {"X-Actor": cashier.username}
+    wrong_owner = {"X-Actor": other.username}
+    administrator = {"X-Actor": admin.username}
+    queue = "/cashier/delivery/orders"
+    prefix = f"/delivery/orders/{original.id}"
+    returned = f"{queue}/{original.id}/return"
+    retry = f"{queue}/{original.id}/retry"
+    cancel = f"/orders/{original.id}/cancellation-request"
+    ready = f"/orders/{original.id}/ready-for-pickup"
+    history = "/delivery/orders?view=history&outcome=failed"
+    first = {"attempt": 1}
+    failure = {**first, "reason": "  العميل لا يرد  "}
+    assignment = {**first, "captain_id": rider.id}
+
+    async with AsyncClient(transport=ASGITransport(app=api, raise_app_exceptions=False), base_url="http://test") as client:
+        assert (await client.post(f"{prefix}/fail", headers=captain, json=failure)).status_code == 409
+        assert (await client.post(ready, headers=owner)).is_success
+        assert (await client.post(f"{prefix}/pickup", headers=captain, json=first)).is_success
+        assert (await client.post(f"{prefix}/fail", headers=captain, json={**first, "reason": " "})).status_code == 422
+        for _ in range(2):
+            response = await client.post(f"{prefix}/fail", headers=captain, json=failure)
+            assert response.status_code == 200, response.text
+            assert response.json()["status"] == "awaiting_return"
+        assert (await client.get("/delivery/orders", headers=captain)).json()["orders"][0]["status"] == "awaiting_return"
+        assert (await client.post(f"{prefix}/deliver", headers=captain, json={**first, "cash_collected": True})).status_code == 409
+        assert (await client.post(retry, headers=owner, json=assignment)).status_code == 409
+        assert (await client.post(cancel, headers=owner)).status_code == 400
+        assert (await client.post(returned, headers=wrong_owner, json=first)).status_code == 403
+        assert (await client.post(returned, headers=captain, json=first)).status_code == 403
+        assert (await client.get(queue, headers=wrong_owner)).json()["orders"] == []
+        board = (await client.get(queue, headers=owner)).json()["orders"]
+        assert [(row["reason"], row["returned_at"]) for row in board] == [("العميل لا يرد", None)]
+        for _ in range(2):
+            assert (await client.post(returned, headers=owner, json=first)).json()["status"] == "returned"
+        assert (await client.get("/delivery/orders", headers=captain)).json()["orders"] == []
+        assert (await client.get(history, headers=captain)).json()["orders"][0]["status"] == "returned"
+        assert await cash_db.scalar(select(OrderCashMovement.id).where(OrderCashMovement.order_id == original.id)) is None
+
+        cancellation = (await client.post(cancel, headers=owner, json=first)).json()
+        assert cancellation["status"] == "pending"
+        assert (await client.get(queue, headers=owner)).json()["orders"][0]["cancellation_pending"] is True
+        assert (await client.post(retry, headers=owner, json=assignment)).status_code == 409
+        decision = f"/orders/cancellation-requests/{cancellation['request_id']}"
+        assert (await client.patch(decision, headers=owner, json={"approve": False})).status_code == 403
+        assert (await client.patch(decision, headers=administrator, json={"approve": False})).is_success
+        availability = "/delivery/me/availability"
+        assert (await client.patch(availability, headers=captain, json={"availability": "break"})).is_success
+        assert (await client.post(retry, headers=owner, json=assignment)).status_code == 400
+        assert (await client.patch(availability, headers=captain, json={"availability": "online"})).is_success
+        response = await client.post(retry, headers=owner, json=assignment)
+        assert response.status_code == 200, response.text
+        assert response.json() == {"attempt": 2, "status": "confirmed"}
+        current = (await client.get("/delivery/orders", headers=captain)).json()["orders"]
+        assert [(row["attempt"], row["status"], row["ready_at"]) for row in current] == [(2, "pending", None)]
+        assert (await client.get(prefix, headers=captain)).json()["status"] == "pending"
+        assert (await client.post(f"{prefix}/pickup", headers=captain, json={"attempt": 2})).status_code == 409
+        assert (await client.post(returned, headers=owner, json=first)).status_code == 409
+        assert (await client.post(cancel, headers=owner, json=first)).status_code == 400
+        assert (await client.post(ready, headers=owner, json=first)).status_code == 409
+        assert (await client.post(ready, headers=owner, json={"attempt": 2})).is_success
+        assert (await client.post(f"{prefix}/pickup", headers=captain, json=first)).status_code == 409
+        assert (await client.post(f"{prefix}/pickup", headers=captain, json={"attempt": 2})).is_success
+        assert (await client.post(f"{prefix}/fail", headers=captain, json=failure)).status_code == 409
+        delivery = await client.post(f"{prefix}/deliver", headers=captain, json={"attempt": 2, "cash_collected": True})
+        assert delivery.status_code == 200, delivery.text
+        assert delivery.json()["status"] == "delivered"
+        assert (await client.get(queue, headers=owner)).json()["orders"] == []
+
+    record = (await cash_db.execute(select(DeliveryReturn).where(DeliveryReturn.order_id == original.id))).scalar_one()
+    assert (record.attempt, record.rider_id, record.returned_by, record.reason) == (1, rider.id, cashier.id, "العميل لا يرد")
+    assert (await movement_summary(cash_db, original))["customer_paid"] == Decimal("130.00")
+
+
+def delivery_api(cash_db, monkeypatch, *users, connected=True):
+    monkeypatch.setattr(settings, "DELIVERY_SERVICE_URL", "https://delivery.test" if connected else None)
+    actors = {user.username: UserResponse.model_validate(user) for user in users}
+    monkeypatch.setattr("app.modules.orders.service.order_events_manager.emit", AsyncMock())
+    monkeypatch.setattr("app.modules.orders.service.is_weekly_holiday", lambda _: False)
+    service = OrderService(cash_db, notification_service=AsyncMock())
+    api = FastAPI()
+    register_orders(api)
+    register_user(api)
+
+    async def current_user(x_actor: str = Header()):
+        return actors[x_actor]
+
+    async def db():
+        try:
+            yield cash_db
+            if cash_db.in_transaction():
+                await cash_db.commit()
+        except Exception:
+            await cash_db.rollback()
+            raise
+
+    async def order_service(session=Depends(get_db)):
+        assert session is service.db
+        return service
+
+    api.dependency_overrides.update({
+        get_db: db, get_current_user: current_user, get_optional_user: current_user, get_order_service: order_service,
+        get_redis: lambda: None,
+    })
+    return api, service
+
+
+@pytest.mark.asyncio
+async def test_captain_api_records_pickup_and_atomic_cash_delivery(cash_db, monkeypatch):
+    cashier, other, rider, admin, _, created_at = await seed(cash_db)
+    cash = await order(cash_db, "APP-CASH", cashier, created_at, "350.00", OrderType.DELIVERY, rider, "30.00")
+    wallet = await order(cash_db, "APP-WALLET", cashier, created_at, "200.00", OrderType.DELIVERY, rider, "30.00")
+    wallet.payment_method = PaymentMethod.WALLET
+    unassigned = await order(cash_db, "APP-UNASSIGNED", cashier, created_at, "200.00", OrderType.DELIVERY)
+    unassigned.order_status = OrderStatus.NEW
+    ids = cash.id, wallet.id, unassigned.id
+    await cash_db.commit()
+    api, service = delivery_api(cash_db, monkeypatch, cashier, other, rider, admin)
+    captain = {"X-Actor": rider.username}
+    owner = {"X-Actor": cashier.username}
+    wrong_owner = {"X-Actor": other.username}
+    cash_id, wallet_id, unassigned_id = ids
+    rider_id = rider.id
+    prefix = f"/delivery/orders/{cash_id}"
+    ready = f"/orders/{cash_id}/ready-for-pickup"
+    async with AsyncClient(transport=ASGITransport(app=api, raise_app_exceptions=False), base_url="http://test") as client:
+        picker = "/user/users/delivery"
+        assert [item["id"] for item in (await client.get(picker, headers=owner)).json()] == [rider_id]
+        availability = "/delivery/me/availability"
+        assignment = {"delivery_person_id": rider_id}
+        assert (await client.patch(availability, headers=captain, json={"availability": "offline"})).status_code == 200
+        assert (await client.get(picker, headers=owner)).json() == []
+        stats = (await client.get("/orders/riders/stats", headers=owner)).json()["stats"]
+        assert [(item["availability"], item["can_assign"]) for item in stats] == [("offline", False)]
+        offline = await client.patch(f"/orders/{unassigned_id}/status", headers=owner, json=assignment)
+        assert offline.status_code == 400 and "غير متصل" in offline.json()["detail"]
+        assert (await client.patch(availability, headers=captain, json={"availability": "online"})).status_code == 200
+        assert [item["id"] for item in (await client.get(picker, headers=owner)).json()] == [rider_id]
+        assert (await client.patch(availability, headers=owner, json={"availability": "break"})).status_code == 403
+        assert (await client.patch(availability, headers=captain, json={"availability": "break"})).status_code == 200
+        assert (await client.get("/delivery/me", headers=captain)).json()["availability"] == "break"
+        assert (await client.get(picker, headers=owner)).json() == []
+        stats = (await client.get("/orders/riders/stats", headers=owner)).json()["stats"]
+        assert [(item["availability"], item["can_assign"]) for item in stats] == [("busy", False)]
+        new_order = {**assignment, "order_type": "delivery", "source": "cashier", "items": []}
+        blocked = await client.post("/orders/", headers=owner, json=new_order)
+        assert blocked.status_code == 400 and "استراحة" in blocked.json()["detail"]
+        blocked_online = await client.post("/orders/", headers=owner, json={**new_order, "source": "online"})
+        assert blocked_online.status_code == 400 and "إسناد المندوب" in blocked_online.json()["detail"]
+        for suffix in ("", "/status"):
+            blocked = await client.patch(f"/orders/{unassigned_id}{suffix}", headers=owner, json=assignment)
+            assert blocked.status_code == 400, blocked.text
+            assert "استراحة" in blocked.json()["detail"]
+        orders = (await client.get("/delivery/orders", headers=captain)).json()["orders"]
+        assert {(row["order_id"], row["status"]) for row in orders} == {
+            (str(cash_id), "pending"), (str(wallet_id), "pending"),
+        }
+        assert (await client.get(prefix, headers=captain)).json()["status"] == "pending"
+        assert (await client.get("/orders/", headers=captain)).status_code == 403
+        assert (await client.get(prefix, headers=owner)).status_code == 403
+        assert (await client.post(f"/delivery/orders/{unassigned_id}/pickup", headers=captain)).status_code == 404
+        assert (await client.post(f"{prefix}/pickup", headers=captain)).status_code == 409
+        assert (await client.patch(
+            f"/orders/{cash_id}/status", headers=owner, json={"order_status": "out_for_delivery"},
+        )).status_code == 400
+        assert (await client.post(ready, headers=wrong_owner)).status_code == 403
+        assert (await client.post(ready, headers=captain)).status_code == 403
+        assert (await client.post(ready, headers=owner)).status_code == 200
+        assert (await client.get(prefix, headers=captain)).json()["status"] == "ready"
+        orders = (await client.get("/delivery/orders", headers=captain)).json()["orders"]
+        assert {(row["order_id"], row["status"]) for row in orders} == {
+            (str(cash_id), "ready"), (str(wallet_id), "pending"),
+        }
+        assert (await client.patch(
+            f"/orders/{cash_id}/status", headers=owner, json={"order_status": "out_for_delivery"}
+        )).status_code == 400
+        for _ in range(2):
+            pickup = await client.post(f"{prefix}/pickup", headers=captain)
+            assert pickup.status_code == 200, pickup.text
+            assert pickup.json()["status"] == "out_for_delivery"
+        assert (await client.post(f"{prefix}/deliver", headers=captain, json={})).status_code == 422
+        update = service.update_order_status
+        service.update_order_status = AsyncMock(side_effect=RuntimeError("status update failed"))
+        confirmation = {"cash_collected": True}
+        assert (await client.post(f"{prefix}/deliver", headers=captain, json=confirmation)).status_code == 500
+        assert (await client.get(prefix, headers=captain)).json()["status"] == "out_for_delivery"
+        assert not (await cash_db.scalars(select(OrderCashMovement).where(OrderCashMovement.order_id == cash_id))).all()
+        service.update_order_status = update
+        for _ in range(2):
+            delivered = await client.post(f"{prefix}/deliver", headers=captain, json=confirmation)
+            assert delivered.status_code == 200, delivered.text
+            assert delivered.json()["status"] == "delivered"
+        assert (await client.post(f"/orders/{wallet_id}/ready-for-pickup", headers=owner)).status_code == 200
+        wallet_prefix = f"/delivery/orders/{wallet_id}"
+        assert (await client.post(f"{wallet_prefix}/pickup", headers=captain)).status_code == 200
+        assert (await client.post(f"{wallet_prefix}/deliver", headers=captain, json=confirmation)).status_code == 422
+        assert (await client.post(f"{wallet_prefix}/deliver", headers=captain, json={})).status_code == 200
+        assert (await client.get("/delivery/orders", headers=captain)).json()["orders"] == []
+        history = (await client.get("/delivery/orders?view=history", headers=captain)).json()["orders"]
+        assert {row["order_id"] for row in history} == {str(cash_id), str(wallet_id)}
+        assert all("customer_phone" not in row for row in history)
+        assert (await client.patch(availability, headers=captain, json={"availability": "online"})).status_code == 200
+        assert [item["id"] for item in (await client.get(picker, headers=owner)).json()] == [rider_id]
+        assert (await client.patch(f"/orders/{unassigned_id}/status", headers=owner, json=assignment)).status_code == 200
+        assert (await client.get(f"/delivery/orders/{unassigned_id}", headers=captain)).json()["status"] == "pending"
+        assert (await client.post(f"/orders/{unassigned_id}/ready-for-pickup", headers=owner)).status_code == 409
+        assert (await client.patch(f"/orders/{unassigned_id}/status", headers=owner, json={"order_status": "confirmed"})).is_success
+        assert (await client.get(f"/delivery/orders/{unassigned_id}", headers=captain)).json()["status"] == "pending"
+
+    movements = (await cash_db.scalars(select(OrderCashMovement))).all()
+    assert [(row.order_id, row.amount) for row in movements] == [(cash_id, Decimal("320.00"))]
+    statuses = (await cash_db.scalars(
+        select(OrderStatusHistory.status).where(OrderStatusHistory.order_id == cash_id).order_by(OrderStatusHistory.id)
+    )).all()
+    assert statuses == [OrderStatus.OUT_FOR_DELIVERY, OrderStatus.DELIVERED]
+
+
+@pytest.mark.asyncio
+async def test_cashier_fallback_without_delivery_app_preserves_pending_returns(cash_db, monkeypatch):
+    cashier, _, rider, _, _, created_at = await seed(cash_db)
+    rider.delivery_availability = "offline"
+    inactive = User(username="inactive-rider", full_name="Inactive", role=UserRole.DELIVERY, is_active=False,
+                    phone="01000003005", hashed_password="test", delivery_availability="online")
+    cash_db.add(inactive)
+    legacy = await order(cash_db, "MANUAL-DELIVERY", cashier, created_at, "200.00", OrderType.DELIVERY)
+    reported = await order(cash_db, "EXISTING-RETURN", cashier, created_at, "100.00", OrderType.DELIVERY, rider)
+    reported.order_status = OrderStatus.OUT_FOR_DELIVERY
+    reported.delivery_ready_at = datetime.now(UTC)
+    cash_db.add(DeliveryReturn(order_id=reported.id, attempt=1, rider_id=rider.id, reason="Customer unavailable"))
+    await cash_db.commit()
+    rider_id, inactive_id, legacy_id, reported_id = rider.id, inactive.id, legacy.id, reported.id
+    api, _ = delivery_api(cash_db, monkeypatch, cashier, rider, connected=False)
+    register_auth(api)
+    monkeypatch.setattr(settings, "DELIVERY_SERVICE_URL", "  ")
+    owner = {"X-Actor": cashier.username}
+    captain = {"X-Actor": rider.username}
+    manual = f"/orders/{legacy_id}"
+    existing = f"/orders/{reported_id}"
+    queue = "/cashier/delivery/orders"
+    async with AsyncClient(transport=ASGITransport(app=api, raise_app_exceptions=False), base_url="http://test") as client:
+        names = (await client.get("/user/users/delivery", headers=owner)).json()
+        assert [item["id"] for item in names] == [rider_id]
+        stats = (await client.get("/orders/riders/stats", headers=owner)).json()
+        assert stats["delivery_app_enabled"] is False
+        assert {item["id"]: item["can_assign"] for item in stats["stats"]} == {rider_id: True, inactive_id: False}
+        assert (await client.post("/auth/login?role=delivery", json={"username": rider.username, "password": "test"})).status_code == 404
+        assert (await client.get("/delivery/orders", headers=captain)).status_code == 404
+        assert (await client.post(f"{manual}/ready-for-pickup", headers=owner)).status_code == 404
+        assert (await client.patch(f"{manual}/status", headers=owner, json={"delivery_person_id": inactive_id})).status_code == 400
+        assignment = await client.patch(f"{manual}/status", headers=owner, json={"delivery_person_id": rider_id})
+        assert assignment.status_code == 200, assignment.text
+        assert assignment.json()["delivery_app_enabled"] is False
+        for status in ("out_for_delivery", "delivered"):
+            result = await client.patch(f"{manual}/status", headers=owner, json={"order_status": status})
+            assert result.status_code == 200, result.text
+            assert result.json()["order_status"] == status
+        assert await cash_db.scalar(select(OrderCashMovement.id).where(OrderCashMovement.order_id == legacy_id)) is None
+        historical = (await client.get(queue, headers=owner)).json()
+        assert historical["delivery_app_enabled"] is False
+        assert [item["id"] for item in historical["orders"]] == [reported_id]
+        assert (await client.patch(f"{existing}/status", headers=owner, json={"order_status": "delivered"})).status_code == 400
+        returned = await client.post(f"{queue}/{reported_id}/return", headers=owner, json={"attempt": 1})
+        assert returned.json()["status"] == "returned"
+        retry = await client.post(f"{queue}/{reported_id}/retry", headers=owner, json={"attempt": 1, "captain_id": rider_id})
+        assert retry.json() == {"status": "confirmed", "attempt": 2}
+        assert (await client.get(queue, headers=owner)).json()["orders"] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("suffix", ["", "/status"])
+async def test_changing_assignee_before_pickup_requires_new_ready_confirmation(cash_db, monkeypatch, suffix):
+    cashier, _, first, _, _, created_at = await seed(cash_db)
+    second = User(username="second-captain", full_name="Second", role=UserRole.DELIVERY,
+                  phone="01000003005", hashed_password="test", delivery_availability="online")
+    cash_db.add(second)
+    original = await order(cash_db, "APP-REASSIGN", cashier, created_at, "150.00", OrderType.DELIVERY, first, "20.00")
+    await cash_db.commit()
+    api, _ = delivery_api(cash_db, monkeypatch, cashier, first, second)
+    owner = {"X-Actor": cashier.username}
+    original_captain = {"X-Actor": first.username}
+    new_captain = {"X-Actor": second.username}
+    order_path = f"/orders/{original.id}"
+    details = f"/delivery/orders/{original.id}"
+    async with AsyncClient(transport=ASGITransport(app=api, raise_app_exceptions=False), base_url="http://test") as client:
+        assert (await client.post(f"{order_path}/ready-for-pickup", headers=owner)).is_success
+        assert (await client.get(details, headers=original_captain)).json()["status"] == "ready"
+        changed = await client.patch(f"{order_path}{suffix}", headers=owner, json={"delivery_person_id": second.id})
+        assert changed.status_code == 200, changed.text
+        assert (await client.get(details, headers=original_captain)).status_code == 404
+        assert (await client.get(details, headers=new_captain)).json()["status"] == "pending"
+        assert (await client.post(f"{details}/pickup", headers=new_captain)).status_code == 409
+        assert (await client.post(f"{order_path}/ready-for-pickup", headers=owner)).is_success
+        assert (await client.post(f"{details}/pickup", headers=new_captain)).json()["status"] == "out_for_delivery"
+
+
+@pytest.mark.asyncio
+async def test_delivery_login_rejects_cashier_before_starting_shift(cash_db, monkeypatch):
+    monkeypatch.setattr(settings, "DELIVERY_SERVICE_URL", "https://delivery.test")
+    cashier, _, rider, _, _, _ = await seed(cash_db)
+    monkeypatch.setattr("app.modules.auth.service.verify_password", lambda *_: True)
+    start_shift = AsyncMock()
+    monkeypatch.setattr(ShiftsService, "start_shift", start_shift)
+    api = FastAPI()
+    register_auth(api)
+    api.dependency_overrides.update({get_db: lambda: cash_db, get_redis: lambda: None})
+
+    async with AsyncClient(transport=ASGITransport(app=api), base_url="http://test") as client:
+        response = await client.post("/auth/login?role=delivery", json={"username": cashier.username, "password": "test"})
+        assert response.status_code == 403
+        response = await client.post("/auth/login?role=delivery", json={"username": rider.username, "password": "test"})
+        assert response.status_code == 200
+        assert response.json()["role"] == "delivery"
+        assert response.json()["access_token"]
+    start_shift.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -288,6 +623,133 @@ async def test_rider_collection_cross_shift_handoff_stays_minimal(cash_db):
     await cash_db.commit()
     assert (await movement_summary(cash_db, delivery))["rider_holding"] == Decimal("80.00")
     assert other_handoff.shift_id != handoff.shift_id
+
+
+@pytest.mark.asyncio
+async def test_rider_remittance_is_pending_until_cashier_confirms_fifo(cash_db, monkeypatch):
+    monkeypatch.setattr(settings, "DELIVERY_SERVICE_URL", "https://delivery.test")
+    cashier, other, rider, admin, shift, created_at = await seed(cash_db)
+    first = await order(cash_db, "FIRST", cashier, created_at, "200.00", OrderType.DELIVERY, rider)
+    third = await order(cash_db, "THIRD", cashier, created_at + timedelta(minutes=2), "420.00",
+                        OrderType.DELIVERY, rider, "20.00")
+    second = await order(cash_db, "SECOND", cashier, created_at + timedelta(minutes=1), "300.00",
+                         OrderType.DELIVERY, rider)
+    foreign = await order(cash_db, "FOREIGN", cashier, created_at, "150.00", OrderType.DELIVERY, rider)
+    for delivery in (third, second, first, foreign):
+        await record_customer_collection(cash_db, delivery.id, rider, f"remittance-seed:{delivery.id}")
+    for delivery in (first, second, third):
+        delivery.order_status = OrderStatus.DELIVERED
+    await cash_db.commit()
+    shift_id = shift.id
+    first_id = first.id
+    users = {actor.username: UserResponse.model_validate(actor) for actor in (cashier, other, rider, admin)}
+    headers = {user.role: {"X-Actor": user.username} for user in users.values()}
+    cashier_headers = {"X-Actor": cashier.username}
+    captain_headers = headers[UserRole.DELIVERY]
+    api = FastAPI()
+    register_shifts(api)
+
+    async def current_user(x_actor: str = Header()):
+        return users[x_actor]
+
+    async def db():
+        try:
+            yield cash_db
+            if cash_db.in_transaction():
+                await cash_db.commit()
+        except Exception:
+            await cash_db.rollback()
+            raise
+
+    api.dependency_overrides.update({get_db: db, get_current_user: current_user})
+    remit = "/delivery/remittances"
+    queue = "/shifts/cash/remittances"
+
+    async with AsyncClient(transport=ASGITransport(app=api, raise_app_exceptions=False), base_url="http://test") as client:
+        async def balance():
+            response = await client.get("/delivery/finances/summary", headers=captain_headers)
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        assert (await balance())["balance_piastres"] == 90000
+        form = {"amount_piastres": 71000, "request_key": str(uuid4())}
+        assert (await client.post(remit, headers=cashier_headers, json=form)).status_code == 403
+        assert (await client.get(queue, headers=captain_headers)).status_code == 403
+        assert (await client.post(remit, headers=captain_headers, json={**form, "amount_piastres": 90001})).status_code == 409
+        pending = await client.post(remit, headers=captain_headers, json=form)
+        assert pending.status_code == 201, pending.text
+        pending = pending.json()
+        assert (await client.post(remit, headers=captain_headers, json=form)).json() == pending
+        assert (await client.post(remit, headers=captain_headers, json={**form, "request_key": str(uuid4())})).status_code == 409
+        assert (await balance())["balance_piastres"] == 90000
+        manual = await client.post(f"/shifts/cash/orders/{first_id}/rider-handoff", headers=cashier_headers, json={
+            "amount": 20, "idempotency_key": "manual-during-remittance",
+        })
+        assert manual.status_code == 400 and "توريد مفتوح" in manual.json()["detail"]
+        decision = f"{queue}/{pending['id']}/decision"
+        monkeypatch.setattr(settings, "DELIVERY_SERVICE_URL", None)
+        assert (await client.get("/delivery/finances/summary", headers=captain_headers)).status_code == 404
+        recorded = await client.get(queue, headers=cashier_headers)
+        assert recorded.json()["delivery_app_enabled"] is False
+        assert recorded.json()["requests"][0]["id"] == pending["id"]
+        assert (await client.post(decision, headers=cashier_headers, json={
+            "version": 1, "action": "confirm", "counted_piastres": 70000,
+        })).status_code == 409
+        returned = await client.post(decision, headers=cashier_headers, json={
+            "version": 1, "action": "return", "counted_piastres": 70000,
+        })
+        assert returned.json()["status"] == "returned"
+        monkeypatch.setattr(settings, "DELIVERY_SERVICE_URL", "https://delivery.test")
+        assert (await balance())["balance_piastres"] == 90000
+        edit_path = f"{remit}/{pending['id']}"
+        corrected = {"amount_piastres": 70000, "version": returned.json()["version"]}
+        assert (await client.patch(edit_path, headers=cashier_headers, json=corrected)).status_code == 403
+        resent = await client.patch(edit_path, headers=captain_headers, json=corrected)
+        assert resent.status_code == 200, resent.text
+        assert (await balance())["balance_piastres"] == 90000
+        confirmation = {"version": resent.json()["version"], "action": "confirm", "counted_piastres": 70000}
+        assert (await client.post(decision, headers=cashier_headers, json={**confirmation, "version": 1})).status_code == 409
+        preview = await client.get(f"{queue}/{pending['id']}/preview", headers=cashier_headers)
+        assert preview.status_code == 200, preview.text
+        assert [(part["order_number"], part["paid_piastres"], part["remaining_piastres"])
+                for part in preview.json()["allocations"]] == [("FIRST", 20000, 0), ("SECOND", 30000, 0), ("THIRD", 20000, 20000)]
+
+        recorded_handoff = remittances.record_rider_handoff
+        calls = 0
+
+        async def interrupted(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise RuntimeError("test: cash write interrupted")
+            return await recorded_handoff(*args, **kwargs)
+
+        monkeypatch.setattr(remittances, "record_rider_handoff", interrupted)
+        assert (await client.post(decision, headers=cashier_headers, json=confirmation)).status_code == 500
+        assert (await balance())["balance_piastres"] == 90000
+        assert (await balance())["requests"][0]["status"] == "pending"
+        monkeypatch.setattr(remittances, "record_rider_handoff", recorded_handoff)
+        await cash_db.execute(update(CashierShift).where(CashierShift.id == shift_id).values(end_time=datetime.now(UTC)))
+        await cash_db.commit()
+        closed = await client.post(decision, headers=cashier_headers, json=confirmation)
+        assert closed.status_code == 400 and "شيفت مفتوح" in closed.json()["detail"]
+        assert (await balance())["balance_piastres"] == 90000
+        await cash_db.execute(update(CashierShift).where(CashierShift.id == shift_id).values(end_time=None))
+        await cash_db.commit()
+        for _ in range(2):
+            approved = await client.post(decision, headers=cashier_headers, json=confirmation)
+            assert approved.status_code == 200, approved.text
+            assert approved.json()["status"] == "confirmed"
+        remaining = await balance()
+        assert remaining["balance_piastres"] == 20000
+        assert [(row["order_number"], row["balance_piastres"]) for row in remaining["orders"]] == [("THIRD", 20000)]
+
+    moves = (await cash_db.scalars(select(OrderCashMovement).where(
+        OrderCashMovement.remittance_id == pending["id"],
+    ).order_by(OrderCashMovement.id))).all()
+    assert [move.amount for move in moves] == [Decimal(200), Decimal(300), Decimal(200)]
+    assert all(move.shift_id == shift_id and move.from_holder == "rider" and move.to_holder == "cashier" for move in moves)
+    assert (await cash_db.scalar(select(Order.order_status).where(Order.order_number == "THIRD"))) == OrderStatus.DELIVERED
 
 
 @pytest.mark.asyncio

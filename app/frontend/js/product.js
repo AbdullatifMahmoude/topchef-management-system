@@ -3,6 +3,11 @@
   const modal = document.querySelector("#page-items .modal");
   const modalTitle = document.querySelector("#page-items .logo_title_modal h1");
   const productForm = document.getElementById("productForm");
+  const imageFile = document.getElementById("productImageFile");
+  const imagePreview = document.getElementById("productImagePreview");
+  const imageUpload = document.getElementById("productImageUpload");
+  const imageStatus = document.getElementById("productImageStatus");
+  const saveButton = productForm.querySelector('[type="submit"]');
   const productNameInput = productForm.querySelector("input[placeholder='اسم الصنف']");
   const descInput = document.getElementById("desc_input");
   const catSelect = document.getElementById("cat_select");
@@ -20,6 +25,8 @@
   let productChanges = [];
   let currentEditId = null;
   let pendingDeleteId = null;
+  let currentImageUrl = "";
+  let previewUrl = "";
 
   // ===== INIT HIDE =====
   singlePriceField.style.display = "none";
@@ -69,41 +76,103 @@
     }
   }
 
-  async function addProduct(body) {
-    try {
-      const res = await apiFetch("/menu/products", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      if (res.ok) {
-        closeModal();
-        loadProducts();
-      } else {
-        const err = await res.json();
-        alert("فشل اضافة الصنف: " + JSON.stringify(err));
-      }
-    } catch (err) {
-      console.error("خطا في الاضافة:", err);
-    }
+  function renderImagePreview() {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    const file = imageFile.files[0];
+    previewUrl = file ? URL.createObjectURL(file) : "";
+    const source = previewUrl || currentImageUrl;
+    if (source) imagePreview.src = source;
+    else imagePreview.removeAttribute("src");
+    imagePreview.hidden = !source;
+    imageUpload.hidden = !(file && currentEditId);
   }
 
-  async function updateProduct(id, body) {
+  function showImageStatus(message = "") {
+    imageStatus.textContent = message;
+    imageStatus.hidden = !message;
+  }
+
+  function resetImage(url = "") {
+    currentImageUrl = url;
+    imageFile.value = "";
+    showImageStatus();
+    renderImagePreview();
+  }
+
+  function setSaving(saving) {
+    saveButton.disabled = imageUpload.disabled = imageFile.disabled = saving;
+  }
+
+  function validateImageSize() {
+    const file = imageFile.files[0];
+    if (!file || file.size <= 8 * 1024 * 1024) return true;
+    showImageStatus("حجم الصورة لازم يكون 8 ميجابايت أو أقل");
+    return false;
+  }
+
+  async function uploadImage(id, file) {
+    const response = await apiFetch(`/menu/products/${id}/image`, {
+      method: "PUT", body: file, headers: { "Content-Type": file.type || "application/octet-stream" },
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "تعذّر رفع الصورة");
+    return result;
+  }
+
+  imageFile.addEventListener("change", () => {
+    showImageStatus();
+    renderImagePreview();
+    validateImageSize();
+  });
+  imageUpload.addEventListener("click", async () => {
+    if (saveButton.disabled || !currentEditId || !imageFile.files[0] || !validateImageSize()) return;
+    setSaving(true);
+    showImageStatus();
     try {
-      const res = await apiFetch("/menu/products/" + id, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      if (res.ok) {
-        closeModal();
-        loadProducts();
-      } else {
-        const err = await res.json();
-        alert("فشل تعديل الصنف: " + JSON.stringify(err));
-      }
+      const saved = await uploadImage(currentEditId, imageFile.files[0]);
+      resetImage(saved.image_url);
+      showImageStatus("اتحفظت صورة الصنف");
+      loadProducts();
     } catch (err) {
-      console.error("خطا في التعديل:", err);
+      showImageStatus(err.message);
+    } finally {
+      setSaving(false);
+    }
+  });
+
+  async function saveProduct(body) {
+    if (saveButton.disabled || !validateImageSize()) return;
+    const editing = currentEditId;
+    setSaving(true);
+    try {
+      const response = await apiFetch(editing ? `/menu/products/${editing}` : "/menu/products", {
+        method: editing ? "PATCH" : "POST", body: JSON.stringify(body),
+      });
+      const saved = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        alert(typeof saved.detail === "string" ? saved.detail : "تعذّر حفظ الصنف");
+        return;
+      }
+      if (imageFile.files[0]) {
+        try {
+          await uploadImage(saved.id, imageFile.files[0]);
+        } catch (err) {
+          currentEditId = saved.id;
+          modalTitle.textContent = "تعديل الصنف";
+          currentImageUrl = saved.image_url || "";
+          renderImagePreview();
+          showImageStatus(`اتحفظ الصنف. ${err.message}. استخدم زر رفع الصورة للمحاولة تاني.`);
+          loadProducts();
+          return;
+        }
+      }
+      setSaving(false);
+      closeModal();
+      loadProducts();
+    } catch {
+      alert("تعذّر حفظ الصنف");
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -326,6 +395,7 @@
     currentEditId = null;
     modalTitle.textContent = "اضف صنف جديد";
     productForm.reset();
+    resetImage();
     multiSizesContainer.innerHTML = "";
     singlePriceField.style.display = "none";
     sizesSectionHeading.style.display = "none";
@@ -341,6 +411,7 @@
     currentEditId = id;
     modalTitle.textContent = "تعديل الصنف";
     productForm.reset();
+    resetImage();
     multiSizesContainer.innerHTML = "";
     singlePriceField.style.display = "none";
     sizesSectionHeading.style.display = "none";
@@ -353,6 +424,8 @@
     try {
       const res = await apiFetch("/menu/products/" + id);
       const p = await res.json();
+      if (currentEditId !== id || !res.ok) return;
+      resetImage(p.image_url);
 
       productNameInput.value = p.product_name;
       descInput.value = p.description || "";
@@ -437,20 +510,18 @@
     const body = { cat_id, product_name, product_type, description, variants };
     if (!currentEditId) body.is_available = true;
 
-    if (currentEditId) {
-      updateProduct(currentEditId, body);
-    } else {
-      addProduct(body);
-    }
+    saveProduct(body);
   });
 
   // ===== CLOSE MODAL =====
   modal.querySelector(".exit img").addEventListener("click", closeModal);
 
   function closeModal() {
+    if (saveButton.disabled) return;
     modal.style.display = "none";
     currentEditId = null;
     productForm.reset();
+    resetImage();
     multiSizesContainer.innerHTML = "";
     singlePriceField.style.display = "none";
     sizesSectionHeading.style.display = "none";

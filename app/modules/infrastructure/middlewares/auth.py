@@ -63,6 +63,12 @@ class AuthMiddleware:
         request = Request(scope, receive)
         method = request.method
 
+        if method == "POST" and path in {
+            "/internal/delivery-registration/email", "/internal/delivery-registration/account",
+        }:
+            await self.app(scope, receive, send)
+            return
+
         # ─── 1. Public Path Bypass ───
         if path in PUBLIC_PATHS:
             await self.app(scope, receive, send)

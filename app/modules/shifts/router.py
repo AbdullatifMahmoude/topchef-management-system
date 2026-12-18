@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.core.database import get_db
-from app.core.enums import OrderSource, OrderStatus, OrderType, PaymentMethod, UserRole
+from app.core.enums import OrderStatus, OrderType, PaymentMethod, UserRole
 from app.core.exceptions import AuthorizationError, NotFoundError, ValidationError
 from app.core.redis import get_redis
 from app.modules.auth.dependencies import get_current_user

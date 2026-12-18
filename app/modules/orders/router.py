@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.enums import OrderSource, OrderStatus, OrderType, PaymentMethod, UserRole
 from app.core.events import order_events_manager
@@ -34,6 +35,8 @@ WS_CHANNEL_ROLES = {
 
 
 async def authorize_cashier_order_access(service: OrderService, order_id: int, current_user: Any) -> Any:
+    if current_user.role == UserRole.DELIVERY:
+        raise AuthorizationError("استخدم مسارات الطلبات الخاصة بالمندوب")
     order = await service.get_order(order_id)
     if (current_user.role == UserRole.CASHIER
             and order.order_source == OrderSource.CASHIER
@@ -93,6 +96,8 @@ async def list_orders(
     current_user: Any = Depends(get_current_user)
 ):
     cashier_id = None
+    if current_user.role == UserRole.DELIVERY:
+        raise AuthorizationError("استخدم مسارات الطلبات الخاصة بالمندوب")
     if current_user and hasattr(current_user, 'role') and current_user.role == UserRole.CASHIER:
         cashier_id = current_user.id
 
@@ -158,13 +163,14 @@ async def decide_cancellation_request(
 @router.post("/{order_id}/cancellation-request")
 async def request_order_cancellation(
     order_id: int,
+    data: schemas.DeliveryAttemptAction | None = None,
     service: OrderService = Depends(get_order_service),
     current_user: Any = Depends(get_current_user),
 ):
     if current_user.role != UserRole.CASHIER:
         raise AuthorizationError("طلب الإلغاء متاح للكاشير فقط")
     await authorize_cashier_order_access(service, order_id, current_user)
-    request = await service.request_cancellation(order_id, current_user.id)
+    request = await service.request_cancellation(order_id, current_user.id, delivery_attempt=data.attempt if data else None)
     return {"request_id": request.id, "status": request.status}
 
 @router.get("/{order_id}", response_model=schemas.OrderDetailResponse)
@@ -180,6 +186,8 @@ async def get_dashboard_stats(
     service: OrderService = Depends(get_order_service),
     current_user: Any = Depends(get_current_user)
 ):
+    if current_user.role == UserRole.DELIVERY:
+        raise AuthorizationError("إحصاءات لوحة التحكم مخصصة لموظفي المطعم")
     return await service.get_today_stats()
 
 @router.get("/dashboard/today", response_model=schemas.DashboardOrderListResponse)
@@ -190,6 +198,8 @@ async def list_dashboard_today_orders(
     service: OrderService = Depends(get_order_service),
     current_user: Any = Depends(get_current_user)
 ):
+    if current_user.role == UserRole.DELIVERY:
+        raise AuthorizationError("استخدم مسارات الطلبات الخاصة بالمندوب")
     cashier_id = None
     if current_user and hasattr(current_user, 'role') and current_user.role == UserRole.CASHIER:
         cashier_id = current_user.id
@@ -231,6 +241,9 @@ async def get_rider_stats(
     from app.modules.orders.models import Order
     from app.modules.users.models import User
 
+    if getattr(current_user, "role", None) == UserRole.DELIVERY:
+        raise AuthorizationError("لوحة متابعة التوصيل مخصصة لموظفي المطعم")
+
     # `order_date` is set from the 7 AM business-day boundary when the order is
     # created. It is the authoritative order response.
     # browser/device timestamps or page-limited frontend lists.
@@ -254,6 +267,7 @@ async def get_rider_stats(
         .order_by(Order.created_at.desc())
     )
     day_orders = list(orders_result.scalars().all())
+    connected_delivery = settings.delivery_app_enabled
 
     riders: dict[int, dict] = {
         user.id: {
@@ -261,7 +275,12 @@ async def get_rider_stats(
             "name": user.full_name or user.username,
             "username": user.username,
             "phone": user.phone,
-            "availability": "available",
+            "availability": (
+                ({"break": "busy", "online": "available"}.get(user.delivery_availability, "offline")
+                 if connected_delivery else "available")
+                if user.is_active else "offline"
+            ),
+            "can_assign": user.is_active and (not connected_delivery or user.delivery_availability == "online"),
             "active_orders": 0,
             "delivered_orders": 0,
             "total_orders": 0,
@@ -284,7 +303,7 @@ async def get_rider_stats(
             rider = {
                 "id": order.delivery_person_id,
                 "name": order.delivery_person_name or "مندوب غير نشط",
-                "username": "", "phone": "", "availability": "available",
+                "username": "", "phone": "", "availability": "offline", "can_assign": False,
                 "active_orders": 0, "delivered_orders": 0, "total_orders": 0,
                 "total_amount": 0.0, "order_value": 0.0, "cash_amount": 0.0,
                 "digital_amount": 0.0, "delivery_fees": 0.0, "order_numbers": [],
@@ -301,7 +320,8 @@ async def get_rider_stats(
                 rider["delivered_orders"] += 1
             elif order.order_status in [OrderStatus.CONFIRMED, OrderStatus.OUT_FOR_DELIVERY]:
                 rider["active_orders"] += 1
-                rider["availability"] = "busy"
+                if rider["availability"] == "available":
+                    rider["availability"] = "busy"
             # A rider settlement needs to show the full amount attached to the
             # payment method.  The rider fee is already exposed separately in
             # `delivery_fees`, while `order_value` is the amount to remit to the
@@ -326,6 +346,7 @@ async def get_rider_stats(
                 "delivery_fee": float(order.delivery_fee or 0),
                 "rider_id": order.delivery_person_id,
                 "rider_name": order.delivery_person_name,
+                "delivery_ready_at": order.delivery_ready_at,
                 "created_at": order_time_in_cairo(order.created_at).isoformat(),
                 "age_minutes": age_minutes,
             })
@@ -336,6 +357,7 @@ async def get_rider_stats(
     out_for_delivery = sum(1 for order in operational_orders if order["status"] == OrderStatus.OUT_FOR_DELIVERY.value)
     
     return {
+        "delivery_app_enabled": connected_delivery,
         "business_day_start": business_day_start.isoformat(),
         "business_date": business_date.isoformat(),
         "stats": list(riders.values()),

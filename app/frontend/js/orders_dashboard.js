@@ -407,7 +407,7 @@
       "new": { label: "جديد", cls: "status_new" },
       "confirmed": { label: "مؤكد", cls: "status_new" }, // Using same style as new for now
       "completed": { label: "مكتمل", cls: "status_completed" },
-      "delivered": { label: "تم التوصيل", cls: "status_completed" },
+      "delivered": { label: "تم التسليم", cls: "status_completed" },
       "cancelled": { label: "ملغي", cls: "status_cancelled" }
     };
     return map[status] || { label: status, cls: "" };

@@ -12,6 +12,14 @@
 
 ---
 
+## Menu images and telemetry
+
+Set `CLOUDINARY_URL=cloudinary://<api-key>:<api-secret>@<cloud-name>` on the main API. Uploading a product photo requires menu-management permissions. The database stores the Cloudinary URL and asset reference. The public menu loads the image from Cloudinary. Apply `d1220productimages` as part of the planned database upgrade before deploying the feature.
+
+Request tracing uses `LOGFIRE_TOKEN`. If a Logfire project is already connected to the app in FastAPI Cloud, use the app's existing managed token. For a manual setup, supply a Logfire project write token under that name. The main API defaults to `LOGFIRE_SERVICE_NAME=topchef-main`. `LOGFIRE_ENVIRONMENT` and `LOGFIRE_TRACE_SAMPLE_RATE` are optional. Tokens and Cloudinary credentials belong in the server environment.
+
+`DELIVERY_SERVICE_URL` activates the captain app workflow. With this variable unset or blank, staff can assign active riders and dispatch and complete deliveries manually. Staff still have access to recorded returns and pending remittances from the integrated workflow.
+
 ## 🌐 Connected Ecosystem
 
 The backend serves as the single source of truth for an expanding omnichannel restaurant infrastructure:

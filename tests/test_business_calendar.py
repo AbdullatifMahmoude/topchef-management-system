@@ -8,9 +8,11 @@ from app.core.business_calendar import (
 )
 
 
-def test_friday_is_weekly_holiday():
+def test_friday_is_open_from_december_18():
     assert is_weekly_holiday(date(2026, 8, 21)) is True
     assert is_weekly_holiday(date(2026, 8, 22)) is False
+    assert is_weekly_holiday(date(2026, 12, 18)) is False
+    assert is_weekly_holiday(date(2026, 12, 25)) is False
 
 
 def test_holiday_follows_business_day_until_seven_am():
@@ -24,3 +26,4 @@ def test_business_day_start_is_seven_am_local_naive():
 
 def test_previous_business_day_skips_friday():
     assert previous_business_date(date(2026, 8, 22)) == date(2026, 8, 20)
+    assert previous_business_date(date(2026, 12, 19)) == date(2026, 12, 18)

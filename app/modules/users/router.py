@@ -28,10 +28,9 @@ async def get_list(
 @router.get("/users/delivery", response_model=list[schemas.UserResponse])
 async def get_delivery_users(
     db: AsyncSession = Depends(get_db),
-    redis = Depends(get_redis),
     _current_user=Depends(require_role(UserRole.ADMIN, UserRole.CASHIER)),
 ):
-    user_service = service.UserService(db, redis)
+    user_service = service.UserService(db)
     return await user_service.list_delivery_users()
 
 

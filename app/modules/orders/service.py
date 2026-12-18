@@ -30,6 +30,7 @@ from app.modules.orders.notifications import (
     OrderNotificationPort,
 )
 from app.modules.orders.repository import OrderRepository
+from app.modules.orders.returns import current_return
 from app.modules.pricing.schemas import PricingItem, PricingRequest
 from app.modules.pricing.service import PricingService
 from app.modules.settings.service import SettingsService
@@ -59,6 +60,25 @@ class OrderService:
         else:
             async with self.db.begin():
                 yield
+
+    async def _require_assignable_captain(self, captain_id: int) -> None:
+        from app.core.config import settings
+        from app.modules.users.models import User
+
+        checks_availability = settings.delivery_app_enabled
+        field = User.delivery_availability if checks_availability else User.id
+        value = await self.db.scalar(select(field).where(
+            User.id == captain_id, User.role == UserRole.DELIVERY,
+            User.is_active.is_(True), User.is_deleted.is_(False),
+        ).with_for_update())
+        if value is None:
+            raise ValidationError("المندوب المختار غير متاح")
+        if not checks_availability:
+            return
+        if value == "break":
+            raise ValidationError("المندوب في استراحة حاليًا. اختار مندوب تاني")
+        if value != "online":
+            raise ValidationError("المندوب غير متصل حاليًا. اختار مندوب متصل وجاهز")
 
     async def _validate_order_items(self, items: list[schemas.OrderItemCreate]):
         """Validate products exist and are available."""
@@ -157,6 +177,8 @@ class OrderService:
             if order_data.source == models.OrderSource.ONLINE:
                 if order_data.order_type == OrderType.PHONE_RESERVATION:
                     raise ValidationError("حجز التلفون متاح للكاشير فقط")
+                if order_data.delivery_person_id is not None:
+                    raise ValidationError("إسناد المندوب متاح من السيستم الرئيسي فقط")
                 if order_data.manual_discount_type or order_data.manual_discount_value:
                     raise ValidationError("الخصم اليدوي غير متاح لطلبات المنيو")
                 if order_data.customer_id is not None:
@@ -181,10 +203,7 @@ class OrderService:
             if order_data.order_type == OrderType.DELIVERY and order_data.source == OrderSource.CASHIER:
                 if not order_data.delivery_person_id:
                     raise ValidationError("يجب اختيار مندوب قبل إنشاء طلب الدليفري")
-                from app.modules.users.models import User
-                rider = await self.db.get(User, order_data.delivery_person_id)
-                if not rider or rider.role != UserRole.DELIVERY or not rider.is_active or rider.is_deleted:
-                    raise ValidationError("المندوب المختار غير متاح")
+                await self._require_assignable_captain(order_data.delivery_person_id)
 
             if order_data.loyalty_rule_id and (order_data.source != OrderSource.ONLINE or not redeeming_customer):
                 raise ValidationError("استبدال النقاط متاح لصاحب الحساب من المنيو فقط")
@@ -465,12 +484,25 @@ class OrderService:
             })
             return completed_order
 
-    async def request_cancellation(self, order_id: int, current_user_id: int) -> models.OrderCancellationRequest:
+    async def request_cancellation(
+        self, order_id: int, current_user_id: int, *, delivery_attempt: int | None = None,
+    ) -> models.OrderCancellationRequest:
         async with self._transaction_scope():
-            await self.db.scalar(select(models.Order.id).where(models.Order.id == order_id).with_for_update())
-            order = await self.get_order(order_id)
+            order = await self.db.scalar(select(models.Order).where(
+                models.Order.id == order_id, models.Order.is_deleted.is_(False),
+            ).with_for_update().execution_options(populate_existing=True))
+            if order is None:
+                raise NotFoundError(f"Order with ID {order_id}")
             if not order.can_transition_to(OrderStatus.CANCELLED):
                 raise ValidationError("لا يمكن إلغاء طلب بحالته الحالية")
+            returned = await current_return(self.db, order) if order.order_status == OrderStatus.OUT_FOR_DELIVERY else None
+            if delivery_attempt is not None:
+                if order.created_by_user_id != current_user_id:
+                    raise AuthorizationError("لا يمكنك تعديل طلب كاشير آخر")
+                if order.delivery_attempt != delivery_attempt or returned is None:
+                    raise ValidationError("محاولة التوصيل اتغيّرت. حدّث الطلب")
+            if returned and returned.returned_at is None:
+                raise ValidationError("أكد رجوع الطلب للفرع قبل طلب الإلغاء")
             pending = await self.db.scalar(select(models.OrderCancellationRequest).where(
                 models.OrderCancellationRequest.order_id == order_id,
                 models.OrderCancellationRequest.status == "pending",
@@ -533,10 +565,23 @@ class OrderService:
         )
 
     async def update_order_status(self, order_id: int, update_data: schemas.OrderUpdate, current_user_id: int | None = None,
-                                  cancellation_request_id: int | None = None) -> models.Order:
+                                  cancellation_request_id: int | None = None, *,
+                                  commit_before_event: bool = False) -> models.Order:
+        from app.core.config import settings
+
         async with self._transaction_scope():
-            await self.db.scalar(select(models.Order.id).where(models.Order.id == order_id).with_for_update())
+            await self.db.scalar(select(models.Order).where(models.Order.id == order_id)
+                                 .with_for_update().execution_options(populate_existing=True))
             order = await self.get_order(order_id)
+            if (settings.delivery_app_enabled and order.order_type == OrderType.DELIVERY and not commit_before_event
+                    and update_data.order_status in (OrderStatus.OUT_FOR_DELIVERY, OrderStatus.DELIVERED)
+                    and (order.delivery_ready_at or order.order_status == OrderStatus.CONFIRMED)
+                    and update_data.order_status != order.order_status):
+                raise ValidationError("الكابتن يؤكد استلام وتسليم هذا الطلب من تطبيق الدليفري")
+            if (not settings.delivery_app_enabled and update_data.order_status == OrderStatus.DELIVERED
+                    and order.order_status == OrderStatus.OUT_FOR_DELIVERY
+                    and order.delivery_ready_at and await current_return(self.db, order)):
+                raise ValidationError("الطلب عليه بلاغ تعذّر. راجعه من مرتجعات الدليفري")
             if update_data.digital_payment_verified and not (
                 update_data.order_status == OrderStatus.CONFIRMED
                 and order.order_status == OrderStatus.NEW
@@ -544,6 +589,10 @@ class OrderService:
             ):
                 raise ValidationError("تأكيد التحويل متاح عند قبول طلب رقمي جديد فقط")
             if update_data.order_status == OrderStatus.CANCELLED:
+                if order.order_status == OrderStatus.OUT_FOR_DELIVERY:
+                    returned = await current_return(self.db, order)
+                    if returned and returned.returned_at is None:
+                        raise ValidationError("أكد رجوع الطلب للفرع قبل الإلغاء")
                 from app.modules.shifts.cash_custody import (
                     assert_financial_change_clear,
                     reverse_for_cancellation,
@@ -560,10 +609,15 @@ class OrderService:
                     assert_financial_change_clear,
                 )
                 await assert_financial_change_clear(self.db, order)
+                if order.delivery_ready_at and order.order_status == OrderStatus.OUT_FOR_DELIVERY:
+                    raise ValidationError("لا يمكن تغيير الكابتن بعد استلام الطلب")
+                if update_data.delivery_person_id is not None:
+                    await self._require_assignable_captain(update_data.delivery_person_id)
+                order.delivery_ready_at = None
             pending_cancellation = await self.db.scalar(select(models.OrderCancellationRequest).where(
                 models.OrderCancellationRequest.order_id == order_id,
                 models.OrderCancellationRequest.status == "pending",
-            ).with_for_update())
+            ).with_for_update().execution_options(populate_existing=True))
             if cancellation_request_id and (
                 not pending_cancellation or pending_cancellation.id != cancellation_request_id
                 or update_data.order_status != OrderStatus.CANCELLED
@@ -636,7 +690,7 @@ class OrderService:
             completed_schema = schemas.OrderResponse.model_validate(completed_order)
             payload_data = completed_schema.model_dump(mode='json')
             await self.notifications.enqueue(payload_data, "status_changed" if status_changed else "updated")
-        if pending_cancellation and pending_cancellation.status != "pending":
+        if commit_before_event or (pending_cancellation and pending_cancellation.status != "pending"):
             await self.db.commit()
         await order_events_manager.emit({
             "type": "ORDER_UPDATED",
@@ -651,11 +705,20 @@ class OrderService:
 
     async def update_order(self, order_id: int, update_data: schemas.OrderUpdateFull, current_user_id: int | None = None) -> models.Order:
         async with self._transaction_scope():
-            await self.db.scalar(select(models.Order.id).where(models.Order.id == order_id).with_for_update())
+            await self.db.scalar(select(models.Order).where(models.Order.id == order_id)
+                                 .with_for_update().execution_options(populate_existing=True))
             order = await self.get_order(order_id)
+            if order.delivery_ready_at and order.order_status == OrderStatus.OUT_FOR_DELIVERY:
+                raise ValidationError("لا يمكن تعديل طلب استلمه الكابتن")
+            rider_changed = ("delivery_person_id" in update_data.model_fields_set
+                             and update_data.delivery_person_id != order.delivery_person_id)
+            if update_data.items is not None or rider_changed:
+                order.delivery_ready_at = None
             if order.order_status in [models.OrderStatus.COMPLETED, models.OrderStatus.DELIVERED, models.OrderStatus.CANCELLED]:
                 raise ValidationError(f"Cannot update an order that is {order.order_status.value}")
             target_type = update_data.order_type or order.order_type
+            if rider_changed and update_data.delivery_person_id is not None:
+                await self._require_assignable_captain(update_data.delivery_person_id)
             if target_type == OrderType.PHONE_RESERVATION:
                 from app.modules.customer.phone import normalize_egyptian_phone
                 phone = normalize_egyptian_phone(update_data.customer_phone if "customer_phone" in update_data.model_fields_set else order.customer_phone)
@@ -667,7 +730,6 @@ class OrderService:
                 "total_amount": order.total_amount,
                 "payment_method": order.payment_method,
                 "order_type": order.order_type,
-                "delivery_person_id": order.delivery_person_id,
                 "discount_amount": order.discount_amount,
                 "delivery_fee": order.delivery_fee,
                 "items_count": sum(i.quantity for i in order.items) if order.items else 0,
@@ -815,7 +877,7 @@ class OrderService:
             if (old_state["total_amount"] != order.total_amount
                     or old_state["payment_method"] != (update_data.payment_method or order.payment_method)
                     or old_state["order_type"] != order.order_type
-                    or ("delivery_person_id" in provided_fields and old_state["delivery_person_id"] != update_data.delivery_person_id)):
+                    or rider_changed):
                 from app.modules.shifts.cash_custody import (
                     assert_financial_change_clear,
                 )

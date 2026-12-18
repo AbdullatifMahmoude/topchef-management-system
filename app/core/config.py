@@ -2,7 +2,7 @@ import os
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings
 
 
@@ -24,6 +24,9 @@ class Settings(BaseSettings):
     WHATSAPP_VERIFICATION_ENABLED: bool = False
     WHATSAPP_INTEGRATION_PAUSED: bool = True
     EMAIL_ENABLED: bool = False
+    DELIVERY_SERVICE_URL: str | None = None
+    DELIVERY_REGISTRATION_SECRET: SecretStr | None = None
+    CLOUDINARY_URL: SecretStr | None = None
     SMTP_HOST: str = "smtp.hostinger.com"
     SMTP_PORT: int = Field(default=465, ge=1, le=65535)
     SMTP_USERNAME: str | None = None
@@ -36,6 +39,10 @@ class Settings(BaseSettings):
     REMOTE_API: str = "https://topchef-system.fastapicloud.dev"
     TERMINAL_ID: str = Field(default=os.getenv("TERMINAL_ID", "T1"))
     CORS_ORIGINS: str = "http://127.0.0.1:5500,http://localhost:5500,https://topchef-dashboard.vercel.app,https://topchefeg.com,https://www.topchefeg.com"
+
+    @property
+    def delivery_app_enabled(self) -> bool:
+        return bool((self.DELIVERY_SERVICE_URL or "").strip())
 
     @property
     def cors_origins(self) -> list[str]:

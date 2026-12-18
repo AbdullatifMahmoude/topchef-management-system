@@ -125,7 +125,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   const orderTypeLabels = { hall: "صالة", takeaway: "تيك أواي", phone_reservation: "حجز تلفون", delivery: "دليفري", online: "أونلاين" };
   const paymentLabels = { cash: "نقدي", instapay: "InstaPay", wallet: "محفظة" };
-  const statusLabels = { new: "جديد", confirmed: "مؤكد", out_for_delivery: "خرج للتوصيل", delivered: "تم التوصيل", completed: "مكتمل", cancelled: "ملغي" };
+  const statusLabels = { new: "جديد", confirmed: "مؤكد", out_for_delivery: "خرج للتوصيل", delivered: "تم التسليم", completed: "مكتمل", cancelled: "ملغي" };
   let closeReportOrderDetails = null;
 
   async function openReportOrderDetails(orderId) {

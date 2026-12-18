@@ -1725,14 +1725,7 @@ async function showDeliveryModal() {
 
   // جلب الدليفري من API
   try {
-    const res = await apiFetch("/user/users/delivery", { suppress401: true });
-    if (!res.ok) throw new Error(`HTTP error: ${res.status}`);
-    const users = await res.json();
-    const riders = Array.isArray(users)
-      ? users.filter((u) => u.role === "delivery" && u.is_active)
-      : [];
-    _deliveryRidersCache = riders;
-    renderDeliveryNames(riders);
+    renderDeliveryNames(await loadAssignableRiders());
   } catch (err) {
     if (err.message.includes("401")) {
       const list = document.getElementById("delivery_names_list");
@@ -1810,25 +1803,27 @@ function showDeliveryFeeSelector(rider) {
 
 let _deliveryRidersCache = null;
 
+function loadAssignableRiders() {
+  if (!_deliveryRidersCache) {
+    _deliveryRidersCache = apiFetch("/user/users/delivery", {
+      suppress401: true,
+      cache: "no-store",
+    }).then(async (response) => {
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const riders = await response.json();
+      return Array.isArray(riders) ? riders : [];
+    }).finally(() => { _deliveryRidersCache = null; });
+  }
+  return _deliveryRidersCache;
+}
+
 async function backToDeliveryNames() {
   const list = document.getElementById("delivery_names_list");
   if (!list) return;
   list.innerHTML = `<p style="color:var(--color-subtext);text-align:center;font-size:13px">جاري التحميل...</p>`;
 
-  if (_deliveryRidersCache) {
-    renderDeliveryNames(_deliveryRidersCache);
-    return;
-  }
-
   try {
-    const res = await apiFetch("/user/users", { suppress401: true });
-    if (!res.ok) throw new Error(`HTTP error: ${res.status}`);
-    const users = await res.json();
-    const riders = Array.isArray(users)
-      ? users.filter((u) => u.role === "delivery" && u.is_active)
-      : [];
-    _deliveryRidersCache = riders;
-    renderDeliveryNames(riders);
+    renderDeliveryNames(await loadAssignableRiders());
   } catch (err) {
     if (err.message.includes("401")) {
       list.innerHTML = `<p style="color:#e40411;text-align:center;font-size:12px;padding:10px">عفواً، لا يملك حسابك صلاحية الوصول لقائمة المناديب</p>`;
@@ -2155,6 +2150,8 @@ let riderPendingDirectCash = [];
 async function renderRidersTab() {
   const body = document.getElementById("riders_table_body");
   if (!body) return;
+  window.refreshRiderRemittances?.();
+  window.refreshDeliveryDesk?.();
 
   body.innerHTML = `<tr><td colspan="10" style="padding:40px; text-align:center; color:var(--color-primary);">جاري تحميل بيانات الدليفري...</td></tr>`;
   try {
@@ -2198,7 +2195,7 @@ async function renderRidersTab() {
     body.innerHTML = riderRows.map((r) => `
       <tr style="border-bottom:1px solid rgba(255,255,255,0.05)">
         <td style="padding:15px; font-weight:700; color:#fff;">${escapeOrderText(r.name)}</td>
-        <td style="padding:15px;"><span class="cashier_rider_state ${r.availability}">${r.availability === "busy" ? "مشغول" : "متاح"}</span></td>
+        <td style="padding:15px;"><span class="cashier_rider_state ${r.availability}">${({ busy: "مشغول", available: "متاح" })[r.availability] || "غير متصل"}</span></td>
         <td style="padding:15px; font-weight:800;">${r.active_orders || 0}</td>
         <td style="padding:15px; color:var(--color-accent); font-weight:800;">${r.delivered_orders || 0}</td>
         <td style="padding:15px; font-weight:800;">${Number(r.cash_amount || 0).toFixed(2)} ج.م</td>
@@ -2791,7 +2788,7 @@ function renderOnlineOrders() {
     out_for_delivery: { label: "خرج للتوصيل", cls: "badge_ready" },
     completed: { label: "مكتمل", cls: "badge_ready" },
     cancelled: { label: "ملغي", cls: "badge_canceled" },
-    delivered: { label: "تم التوصيل", cls: "badge_ready" },
+    delivered: { label: "تم التسليم", cls: "badge_ready" },
   };
 
   window.createOnlineOrderCardElement = function(order) {
@@ -2897,7 +2894,7 @@ function renderOnlineOrders() {
           ${
             order.order_type === "delivery"
               ? `
-            <button onclick="event.stopPropagation(); updateOnlineStatus(${order.id}, '${order.order_status === "confirmed" ? "out_for_delivery" : "delivered"}')" style="background:${order.order_status === "confirmed" ? "#b58d31" : "#1d5c2b"}; color:#fff; border:none; padding:6px 12px; border-radius:6px; font-weight:bold; font-size:12px; cursor:pointer;">${order.order_status === "confirmed" ? "خرج للتوصيل" : "تم التوصيل"}</button>
+            ${deliveryOrderAction(order)}
           `
               : `
             <button onclick="event.stopPropagation(); updateOnlineStatus(${order.id}, 'completed')" style="background:#1d5c2b; color:#fff; border:none; padding:6px 12px; border-radius:6px; font-weight:bold; font-size:12px; cursor:pointer;">تم التجهيز</button>
@@ -3703,7 +3700,7 @@ function renderAllOrders() {
     cancelled: { label: "ملغي", cls: "badge_canceled" },
     confirmed: { label: "مؤكد", cls: "badge_ready" },
     out_for_delivery: { label: "خرج للتوصيل", cls: "badge_ready" },
-    delivered: { label: "تم التوصيل", cls: "badge_ready" },
+    delivered: { label: "تم التسليم", cls: "badge_ready" },
   };
 
   window.createAllOrderCardElement = function(order) {
@@ -3745,12 +3742,12 @@ function renderAllOrders() {
 
     if (order.order_status === "confirmed" || order.order_status === "out_for_delivery") {
       const isDelivery = order.order_type === "delivery";
-      const completeLabel = isDelivery ? (order.order_status === "confirmed" ? "خرج للتوصيل" : "تم التوصيل") : "مكتمل";
-      const completeStatus = isDelivery ? (order.order_status === "confirmed" ? "out_for_delivery" : "delivered") : "completed";
+      const completeAction = isDelivery ? deliveryOrderAction(order) :
+        `<button onclick="event.stopPropagation(); changeOrderStatus(${order.id}, 'completed')" style="background:#1d5c2b; color:#fff; border:none; padding:5px 12px; border-radius:6px; cursor:pointer;">مكتمل</button>`;
 
       actionsHtml = `
           <button onclick="event.stopPropagation(); printOrderFromList(${order.id})" style="background:#5c5c5c; color:#fff; border:none; padding:5px 12px; border-radius:6px; font-family:Cairo,sans-serif; font-size:11px; font-weight:700; cursor:pointer; margin-left:6px;">طباعة</button>
-          <button onclick="event.stopPropagation(); changeOrderStatus(${order.id}, '${completeStatus}')" style="background:#1d5c2b; color:#fff; border:none; padding:5px 12px; border-radius:6px; font-family:Cairo,sans-serif; font-size:11px; font-weight:700; cursor:pointer; margin-left:6px;">${completeLabel}</button>
+          ${completeAction}
           <button onclick="event.stopPropagation(); changeOrderStatus(${order.id}, 'cancelled')" style="background:#e40411; color:#fff; border:none; padding:5px 12px; border-radius:6px; font-family:Cairo,sans-serif; font-size:11px; font-weight:700; cursor:pointer; margin-left:6px;">إلغاء</button>
           <button onclick="event.stopPropagation(); openEditOrderModal(${order.id}, 'all')" style="background:var(--color-secondary, #2980b9); color:#fff; border:none; padding:5px 12px; border-radius:6px; font-family:Cairo,sans-serif; font-size:11px; font-weight:700; cursor:pointer;"> تعديل</button>
         `;
@@ -4002,19 +3999,47 @@ async function printOrderFromList(orderId) {
   }
 }
 
+function deliveryOrderAction(order) {
+  const style = "background:#1d5c2b;color:#fff;border:none;padding:5px 12px;border-radius:6px;cursor:pointer";
+  const connectedDelivery = order.delivery_app_enabled === true;
+  if (order.order_status === "out_for_delivery") {
+    return connectedDelivery && order.delivery_ready_at ? '<span>مع الكابتن</span>' :
+      `<button onclick="event.stopPropagation(); changeOrderStatus(${order.id}, 'delivered')" style="${style}">تم التوصيل</button>`;
+  }
+  if (!order.delivery_person_id) return "<span>في انتظار إسناد كابتن</span>";
+  if (!connectedDelivery) {
+    return `<button onclick="event.stopPropagation(); changeOrderStatus(${order.id}, 'out_for_delivery')" style="${style}">خرج للتوصيل</button>`;
+  }
+  if (order.delivery_ready_at) return "<span>جاهز للاستلام</span>";
+  return `<button onclick="event.stopPropagation(); changeOrderStatus(${order.id}, 'ready-for-pickup')" style="${style}">جاهز للاستلام</button>`;
+}
+
+function refreshDetailPickupAction(orderId) {
+  const overlay = document.getElementById("order_detail_overlay");
+  if (overlay?.dataset.orderId !== String(orderId)) return;
+  const target = overlay.querySelector("#od_pickup_action");
+  if (!target) return;
+  const list = overlay.dataset.source === "online" ? onlineOrdersList : allOrdersList;
+  const order = list.find(item => String(item.id) === String(orderId));
+  target.innerHTML = order?.order_type === "delivery" &&
+    ["confirmed", "out_for_delivery"].includes(order.order_status) ? deliveryOrderAction(order) : "";
+}
+
 async function changeOrderStatus(orderId, status) {
   const statusLabels = {
     completed: "مكتمل",
-    delivered: "تم التوصيل",
+    delivered: "تم التسليم",
     cancelled: "ملغي",
     confirmed: "مؤكد",
     out_for_delivery: "خرج للتوصيل",
+    "ready-for-pickup": "جاهز للاستلام",
   };
   if (status === "cancelled") {
     await requestOrderCancellation(orderId);
     return;
   }
-  const confirmed = await showCustomActionConfirm(
+  const markingReady = status === "ready-for-pickup";
+  const confirmed = markingReady || await showCustomActionConfirm(
     `هل أنت متأكد من تغيير حالة الطلب إلى ${statusLabels[status] || status}؟`,
   );
   if (!confirmed) return;
@@ -4022,7 +4047,9 @@ async function changeOrderStatus(orderId, status) {
   try {
     const digitalPaymentVerified = status === "confirmed" ? await confirmDigitalPaymentForOrder(orderId) : false;
     if (digitalPaymentVerified === null) return;
-    const res = await apiFetch(`/orders/${orderId}/status`, {
+    const res = markingReady
+      ? await apiFetch(`/orders/${orderId}/ready-for-pickup`, { method: "POST" })
+      : await apiFetch(`/orders/${orderId}/status`, {
       method: "PATCH",
       body: JSON.stringify({
         order_status: status,
@@ -4031,18 +4058,22 @@ async function changeOrderStatus(orderId, status) {
     });
 
     if (res.ok) {
+      const changes = markingReady
+        ? { delivery_ready_at: (await res.json()).delivery_ready_at }
+        : { order_status: status };
       // Update in-memory lists immediately
       const updateInList = (list) => {
         const idx = list.findIndex((o) => String(o.id) === String(orderId));
         if (idx !== -1) {
-          list[idx] = { ...list[idx], order_status: status };
+          list[idx] = { ...list[idx], ...changes };
         }
       };
       updateInList(allOrdersList);
       if (typeof onlineOrdersList !== "undefined")
         updateInList(onlineOrdersList);
 
-      showToast("تم تحديث حالة الطلب", "success");
+      refreshDetailPickupAction(orderId);
+      showToast(markingReady ? "تم تسجيل جاهزية الطلب للاستلام" : "تم تحديث حالة الطلب", "success");
       const oIdx = typeof onlineOrdersList !== "undefined" ? onlineOrdersList.findIndex((o) => String(o.id) === String(orderId)) : -1;
       if (oIdx !== -1) {
         window.updateOrAddOnlineOrderDOM(onlineOrdersList[oIdx]);
@@ -4210,7 +4241,7 @@ function openOrderDetails(orderId, source) {
     cancelled: { label: "ملغي", cls: "badge_canceled" },
     confirmed: { label: "مؤكد", cls: "badge_ready" },
     out_for_delivery: { label: "خرج للتوصيل", cls: "badge_ready" },
-    delivered: { label: "تم التوصيل", cls: "badge_ready" },
+    delivered: { label: "تم التسليم", cls: "badge_ready" },
   };
   const statusObj = statusMap[order.order_status] || {
     label: order.order_status,
@@ -4451,6 +4482,7 @@ function openOrderDetails(orderId, source) {
 
         <div class="order_detail_actions" style="margin-top:24px; display:flex; flex-direction:column; gap:12px;">
           <div style="display:flex; justify-content:center; gap:12px;">
+            <span id="od_pickup_action"></span>
             ${
               order.order_status === "new"
                 ? `
@@ -4475,6 +4507,7 @@ function openOrderDetails(orderId, source) {
   `;
 
   document.body.appendChild(overlay);
+  refreshDetailPickupAction(orderId);
   overlay.onclick = (e) => {
     if (e.target === overlay) overlay.remove();
   };
@@ -4622,7 +4655,7 @@ async function acceptOrderFromModal(orderId, source) {
       statusBadge.className = "order_status badge_ready";
     }
 
-    // ✅ استبدال زرار "قبول الطلب" برسالة نجاح
+    // استبدال زر قبول الطلب بتأكيد الحالة
     btn.outerHTML = `
       <div style="
         width:100%; padding:14px; border-radius:10px;
@@ -4646,6 +4679,7 @@ async function acceptOrderFromModal(orderId, source) {
     };
     updateInList(onlineOrdersList);
     if (typeof allOrdersList !== "undefined") updateInList(allOrdersList);
+    refreshDetailPickupAction(orderId);
 
     // تحديث القائمة في الخلفية
     if (source === "online") {
@@ -4679,16 +4713,7 @@ async function loadDeliveryRidersForModal(order) {
   if (!body) return;
 
   try {
-    let riders = _deliveryRidersCache;
-    if (!riders) {
-      const res = await apiFetch("/user/users/delivery", { suppress401: true });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const users = await res.json();
-      riders = Array.isArray(users)
-        ? users.filter((u) => u.role === "delivery" && u.is_active)
-        : [];
-      _deliveryRidersCache = riders;
-    }
+    const riders = await loadAssignableRiders();
     renderRidersInModal(body, order, riders);
   } catch (err) {
     body.innerHTML = `<p style="color:#e40411;font-size:12px;text-align:center;">لا يمكن تحميل قائمة المناديب</p>`;
@@ -4883,6 +4908,8 @@ async function assignDeliveryToOnlineOrder(orderId, riderId, riderName, fee) {
         window.updateOrAddAllOrderDOM(allOrdersList[aIdx]);
       }
     }
+    document.getElementById("od_accept_btn")?.remove();
+    refreshDetailPickupAction(orderId);
     showToast(`تم تخصيص ${riderName} برسوم ${fee} ج.م`, "success");
   } catch (err) {
     console.error(err);
@@ -5212,16 +5239,7 @@ async function showDeliveryModalInEditModal() {
   `;
 
   try {
-    let riders = _deliveryRidersCache;
-    if (!riders) {
-      const res = await apiFetch("/user/users/delivery", { suppress401: true });
-      if (!res.ok) throw new Error(`HTTP error: ${res.status}`);
-      const users = await res.json();
-      riders = Array.isArray(users)
-        ? users.filter((u) => u.role === "delivery" && u.is_active)
-        : [];
-      _deliveryRidersCache = riders;
-    }
+    const riders = await loadAssignableRiders();
     renderDeliveryNamesInEditModal(riders);
   } catch (err) {
     console.error("خطأ في جلب الدليفري:", err);

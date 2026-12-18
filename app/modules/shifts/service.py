@@ -158,7 +158,7 @@ class ShiftsService:
         query = select(CashierShift).where(
             CashierShift.user_id == user_id,
             CashierShift.end_time.is_(None)
-        ).order_by(desc(CashierShift.id))
+        ).order_by(desc(CashierShift.id)).limit(1).with_for_update().execution_options(populate_existing=True)
         result = await self.db.execute(query)
         active_shift = result.scalars().first()
         

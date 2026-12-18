@@ -1,10 +1,8 @@
 import contextlib
-import json
 import re
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.enums import UserRole
 from app.core.exceptions import NotFoundError, ValidationError
 from app.core.logging import logger
 from app.core.security import get_password_hash
@@ -24,15 +22,6 @@ class UserService:
         else:
             async with self.db.begin():
                 yield
-    
-    async def _invalidate_delivery_cache(self):
-        """Invalidate delivery users cache after any user changes."""
-        if self.redis:
-            try:
-                await self.redis.delete("delivery:users:list")
-                logger.debug("Invalidated delivery users cache")
-            except Exception as e:  # noqa: BLE001
-                logger.warning(f"Redis error invalidating delivery cache: {e}")
     
     @staticmethod
     def validate_password(password: str) -> None:
@@ -77,33 +66,7 @@ class UserService:
         return [schemas.UserResponse.model_validate(c) for c in listusers]
 
     async def list_delivery_users(self):
-        cache_key = "delivery:users:list"
-        
-        # 1. Try Cache Path
-        if self.redis:
-            try:
-                cached = await self.redis.get(cache_key)
-                if cached:
-                    logger.debug("Redis cache hit: delivery users")
-                    data = json.loads(cached)
-                    return [schemas.UserResponse(**item) for item in data]
-            except Exception as e:  # noqa: BLE001
-                logger.warning(f"Redis error reading delivery users: {e}")
-        
-        # 2. Database Path
-        listusers = await self.repo.get_by_role(UserRole.DELIVERY)
-        response = [schemas.UserResponse.model_validate(c) for c in listusers]
-        
-        # 3. Save to Cache (1 hour)
-        if self.redis:
-            try:
-                serializable = [u.model_dump(mode='json') for u in response]
-                await self.redis.setex(cache_key, 3600, json.dumps(serializable))
-            except Exception as e:  # noqa: BLE001
-                logger.warning(f"Redis error writing delivery users cache: {e}")
-        
-        return response
-
+        return [schemas.UserResponse.model_validate(row) for row in await self.repo.list_assignable_delivery_users()]
 
     async def create_user(self, data:schemas.CreateUser):
         async with self._transaction_scope():
@@ -120,9 +83,6 @@ class UserService:
             user_dect['hashed_password'] = hashed_password
 
             createuser = await self.repo.create_user(user_dect)
-            # Invalidate delivery cache if created user is delivery
-            if data.role == UserRole.DELIVERY:
-                await self._invalidate_delivery_cache()
             logger.info("User created id=%s role=%s", createuser.id, data.role)
         from app.core.events import order_events_manager
         await order_events_manager.emit({"type": "USER_UPDATED", "data": schemas.UserResponse.model_validate(createuser).model_dump(mode='json')})
@@ -155,9 +115,6 @@ class UserService:
             # Invalidate Redis cache
             if self.redis:
                 await self.redis.delete(f"user_session:{user_id}")
-                # Invalidate delivery cache if user is or was delivery
-                if user.role == UserRole.DELIVERY or (data.role and data.role == UserRole.DELIVERY):
-                    await self._invalidate_delivery_cache()
             
             logger.info(f"User updated: id={user_id}, fields={list(update_data.keys())}")
         from app.core.events import order_events_manager
@@ -175,9 +132,6 @@ class UserService:
                 # Invalidate Redis cache
                 if self.redis:
                     await self.redis.delete(f"user_session:{userid}")
-                    # Invalidate delivery cache if deleted user is delivery
-                    if user.role == UserRole.DELIVERY:
-                        await self._invalidate_delivery_cache()
                     
                 logger.info("User deleted id=%s", userid)
             return True
@@ -194,9 +148,6 @@ class UserService:
             # Invalidate Redis cache
             if self.redis:
                 await self.redis.delete(f"user_session:{user_id}")
-                # Invalidate delivery cache if toggled user is delivery
-                if toggle.role == UserRole.DELIVERY:
-                    await self._invalidate_delivery_cache()
                 
             logger.info(f"User active status toggled: id={user_id}, now_active={toggle.is_active}")
         from app.core.events import order_events_manager

@@ -13,6 +13,7 @@ from pydantic import (
 )
 
 from app.core.business_calendar import order_time_in_cairo
+from app.core.config import settings
 from app.core.enums import (
     DiscountType,
     OrderSource,
@@ -21,6 +22,11 @@ from app.core.enums import (
     PaymentMethod,
 )
 from app.modules.customer.schemas import CustomerAddressResponse
+
+
+class DeliveryAttemptAction(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    attempt: int = Field(default=1, strict=True, ge=1)
 
 
 class OrderItemBase(BaseModel):
@@ -200,6 +206,8 @@ class OrderResponse(OrderBase):
     items: list[OrderItemResponse]
     creator_name: str | None = None
     delivery_person_name: str | None = None
+    delivery_ready_at: datetime | None = None
+    delivery_app_enabled: bool = Field(default_factory=lambda: settings.delivery_app_enabled)
     delivery_person_id: int | None = None
     address_id: int | None = None
     customer_address: str | None = None

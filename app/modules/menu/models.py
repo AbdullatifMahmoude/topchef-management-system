@@ -45,6 +45,8 @@ class Product(Base):
         nullable=False,
     )
     description = Column(String(500), nullable=True)
+    image_url = Column(String(1024), nullable=True)
+    image_public_id = Column(String(255), nullable=True)
     is_available = Column(Boolean, default=True, nullable=False)
     temporary_unavailable_until = Column(DateTime, nullable=True)
     is_deleted = Column(Boolean, nullable=False, default=False)

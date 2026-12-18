@@ -13,3 +13,6 @@ asyncpg
 aiosqlite
 redis
 tzdata
+cloudinary>=1.48,<2
+pillow>=12.1.1,<13
+logfire>=4,<5

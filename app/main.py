@@ -11,6 +11,7 @@ from app.core.database import engine
 from app.core.events import order_events_manager
 from app.core.leader import global_leader_manager
 from app.core.logging import logger
+from app.core.logfire_setup import configure_logfire
 from app.core.observability import ObservabilityMiddleware, metrics
 from app.core.redis import redis_client
 from app.cors import add_cors_middleware
@@ -159,6 +160,7 @@ register_settings(app)
 register_comments(app)
 register_report(app)
 register_shifts(app)
+configure_logfire(app)
 
 
 
